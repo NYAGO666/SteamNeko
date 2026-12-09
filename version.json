@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "date": "2026-12-09",
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.0/SteamNeko-1.0-setup.exe",
+  "sha256": "3e6dd43ab4604afce0be78a72640b2732329c03a4258a1d01d9658d8ab0eab1b",
+  "size": 101630566,
+  "changelog": [
+    "首个公开版本：背景切割 / GIF 压缩 / 五等分切割 / 素材获取 / 上传引导。单文件安装版，外置 ffmpeg，支持自动更新。"
+  ],
+  "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
+}

@@ -1,0 +1,332 @@
+# CHANGELOG
+
+> 本文件承接原 `steam_crop_app.py` 顶部的修复史。这些条目不是纪年，而是**活的架构约束**：
+> 每条都对应一处被踩过的坑，改相关代码前先读一遍对应条目。
+
+Steam 工具箱：把 Steam 个人资料背景做成可上传的素材。
+
+| 模块 | 功能 |
+|---|---|
+| 背景切割 | 复刻 steam.design 的四种切片（静态 Pillow / 动态 ffmpeg） |
+| 压缩/转换 GIF | 拖入 GIF 或视频，保持原始尺寸，按帧率 + 颜色数压缩 |
+| 切割五等分 | 复刻 SteamVideoCut，770×449 画布切 5 段 GIF，最高画质 |
+| 获取背景 | 解析素材链接，批量抓取 |
+| 上传引导 | 艺术作品 / 创意工坊 / 指南，Selenium 自动化 |
+
+全局约定：内嵌/外置 ffmpeg 统一走 `media.ffmpeg.locate`；所有子进程带 `CREATE_NO_WINDOW`；
+所有耗时任务在后台线程执行，通过信号驱动界面。
+
+---
+
+## v3.6 — 主题：底色钉死深色；换主题不再被顶回经典（对外 1.0）
+
+两处都是 v1.0 用户实测报的：同一份程序，朋友的机器是**白底 + 深蓝按钮**的混搭，
+自己的机器是全深色；并且「选了别的主题，再点一次设置又跳回经典 Steam」。
+
+**一、经典 Steam 主题没有自己的底色。** `apply_theme` 在默认主题下走的是
+`app.setStyleSheet("")` 分支——不铺全局样式表，把外观完全交还给原生控件，
+这是拆分时为了「老外观零变化」做的取舍。代价是底色由**系统浅色/深色模式**决定：
+
+| 系统 | Window | Base | 结果 |
+|---|---|---|---|
+| Windows 浅色 | `#f0f0f0` | `#ffffff` | 白底，配写死的 `#2a475e` 按钮、`#1b2838` 预览、`#0d1117` 日志 |
+| Windows 深色 | `#1e1e1e` | `#2d2d2d` | 全深色，和写死的深色块协调 |
+
+（两组值在 Qt 6.12 + Fusion 下实测得到，与两张报障截图逐像素一致，不是推断。）
+
+修法是启动时显式指定配色方案，不跟随系统：
+`main()` 里在 `setStyle("Fusion")` 之后、`MainWindow()` 之前调 `_force_dark_scheme(app)`
+（`app.styleHints().setColorScheme(Qt.ColorScheme.Dark)`，Qt 6.5 以下无此接口时跳过）。
+**顺序不能换**：晚于建窗口，已有控件不会重新取调色板。
+
+**二、`from neko.ui.theme.apply import CURRENT_THEME` 是导入期快照。**
+`apply_theme` 用 `global CURRENT_THEME` 改的是 `apply` 模块自己的变量，
+`settings.py` 拿到的副本永远停在导入那一刻的 `"steam"`。于是：
+- 对话框的 `showEvent` 每次打开都 `apply_theme(app, CURRENT_THEME)` → **把用户刚选的主题顶回经典**（用户看到的跳变）
+- `_refresh_theme_cards` 的打勾也永远停在经典 Steam
+
+改成新增 `current_theme()` 函数取值，`settings.py` 三处引用全部改用。
+**这是本项目的硬规则**：模块级可变状态只能通过函数读，任何 `from x import 变量`
+都会在跨模块改写时失效，而且不报错、只在特定操作序列下现形。
+
+顺带给全局 QSS 补了 `QMenu` / `QMenu::item` 两条：深色底座下，右键菜单（图层列表）
+在「明亮白天」主题里会残留深色原生底色。默认主题不铺 QSS，仍用原生深色菜单。
+
+验证：关掉对话框重开，主题与打勾都保持；切回经典 Steam 时 `app.styleSheet()` 恢复为空。
+回归 83/83、冒烟、几何全过，pyflakes 0 条。
+
+---
+
+## v3.5 — 清技术债：告警归零、旧单文件退休（对外 1.2）
+
+这一版没有功能改动，只把拆分留下的尾巴收干净。三件事：
+
+**一、pyflakes 25 条 → 0 条。** 全部来自 AST 机械拆分：原文件里的函数内 `import`
+被提升到模块顶部，函数内又保留了一份，于是每个都报「未使用 + 重复定义」。
+按"哪一份真的在用"逐条判断——12 处删模块顶部的、4 处删函数内多余的。
+另外三类是真问题：
+- `args.py` / `quint_page.py` 各有一处 `f"..."` 没有占位符（无意义但会让人误以为要插值）
+- `shell.py` 的 `btn_cancel`、`settings.py` 的 `btn_no` 赋值后没用——按钮必须 `addButton` 才会出现，
+  所以留调用、去掉赋值
+- `uploaders.py` 的 `done` 变量初值 0 与循环内 `done = i` 全是死写，删掉
+
+**二、`_legacy.py`（8,087 行）删除，回归能力换成冻结基线。**
+原来的对拍靠"旧实现和新包各跑一遍比结果"，旧文件一删就没了基准。做法是趁它还在，
+把它的输出一次性录成 `tests/golden/baseline.json`（14 KB），`scripts/compare.py` 改成
+比对这份金值——**检查的项一项没少，只是基准从"活代码"变成"数据"**。
+
+用例改写成 `fn(M)` 形式，`M` 是一组逻辑模块名（`M.geo` / `M.fmt` / `M.qargs`…）。
+这套间接层就是为了让同一份用例能指向任意实现：录制时 `M` 全指向 `_legacy`，
+现在全指向 `neko`，用例本身一个字没改。
+
+项数从 85 变 83 不是丢了检查：`build_guide_frames` 原来的 count / delays / pixels 三条
+合并成一个 dict 整体比对，比对内容完全相同。
+
+两个细节：
+- 金值里如实记录了 `hex_rgb("bad")` / `hex_rgb("")` **在旧实现里就抛异常**，
+  记成 `["err", "ValueError"]`。故意如此——"抛什么错"也是行为的一部分。
+- `compare.py --record` 会用当前实现重录基线。这是"把现状当正确答案"，只在确认
+  行为变更是预期时用，别拿它掩盖回归。
+- 图像像素金值依赖 Pillow 版本（同一 Pillow 下稳定）。换 Pillow 大版本后这几项若整体
+  不一致，先比对 `docs/` 里记录的旧值，别急着 `--record`。
+
+**三、`scripts/split.py` 归档到 `scripts/archive/`。** 它读 `_legacy.py` 才能跑，
+源文件没了就是死脚本；但它记录了拆分规则与 `SKIP_WRITE` 手改保护名单，有史料价值，
+所以留着并写明"跑不了，别试"。
+
+`MIGRATION_PLAN.md` 顶部加了历史文档标记——里面的"保留 `_legacy` 作对拍基准"已作废。
+
+**回归**：基线 83/83、冒烟全通过、几何 8 项、pyflakes 0 条、70 个模块导入 0 失败。
+
+---
+
+## v3.4 — 换 Nuitka 编译（反编译门槛 + 体积 + 启动）
+
+对外版本 1.1。目标是上一版明确留下的那句「要再往下只能换 Nuitka」：`optimize=2` 只删得掉
+docstring，函数名、模块名、字符串常量仍在，字节码用工具基本能还原。
+
+**结果对比**（同一份代码、同一台机器）：
+
+| 项 | PyInstaller 1.0 | Nuitka 1.1 |
+|---|---|---|
+| exe | 66.0 MB | **41.0 MB** |
+| setup 安装包 | 96.9 MB | **72.9 MB** |
+| 冷启动（`--selftest-env` 计时，三次均值） | 1.86 s | **0.92 s** |
+| 首次编译 | 65 秒 | 14 分钟 |
+| C 编译器 | 不需要 | 自带 zig（约 50MB，自动下载） |
+
+比直觉反了：同样 onefile，Nuitka 解包 + 导入比 PyInstaller 快一倍——省掉了 import hook 与 PYZ 查找。
+
+**新增 `common/runtime.py`**：打包器差异的唯一收口。这是本次改动里唯一有结构意义的部分——
+其余都是"接线"。对外六个函数：`packer()` / `is_packed()` / `exe_path()` / `exe_dir()` /
+`bundle_dir()` / `find_bundled()`，原来散在 `paths.py`、`main.py`、`diagnostics.py`、`locate.py`、
+`shell.py`、`settings.py` 六处的 `sys.frozen` / `_MEIPASS` / `sys.executable` 全部改问它。
+
+**Nuitka 的三个坑**（靠两个探针程序实测出来的，不是查文档）：
+
+1. **不设 `sys.frozen`** —— 只判它会把打包态当源码态，`app_root_dir()` 去"向上找项目标记"，
+   在用户机上兜底返回包目录，`data/` 与配置全写错位置。
+2. **`sys.executable` 指向 `%TEMP%\onefile_xxx\python.exe`** —— 照 PyInstaller 写法取
+   `dirname(sys.executable)` 当程序根，配置写进临时目录、进程退出即消失（表现为"设置不保存"）。
+   真实 exe 只有 `argv[0]` / `__compiled__.original_argv0`。
+3. **`--windows-console-mode=disable` 会把 stdout 置空** —— `--selftest-env` 这类靠 stdout
+   输出的诊断直接哑掉。必须用 `hide`（无窗口但流仍可写）。
+
+**其它改动**：
+
+- `scripts/build_nuitka.py`（新）：一条命令打包，输出 `dist/nuitka/`。`--nofollow-import-to`
+  排除 imageio_ffmpeg（那份内置 ffmpeg 副本 100MB，运行时永远走外置）、numpy/matplotlib 等；
+  `--include-package=selenium.webdriver`（CDP 客户端是运行期动态导入，静态分析抓不到）；
+  `--python-flag=-OO` 等价 `optimize=2`；`--windows-file-version` 等属性与安装包对齐。
+- `scripts/publish.py` 加 `--packer pyinstaller|nuitka`（默认 pyinstaller，可回退）。
+- `installer/steamneko.iss`：exe 来源改为 `#define MyAppExeDir`，由发版脚本用 `/DMyAppExeDir=`
+  传入——PyInstaller 产物在 `dist\`，Nuitka 在 `dist\nuitka\`。
+- `scripts/split.py`：`SKIP_WRITE` 增加 `paths.py`、`locate.py`、`shell.py`、`settings.py`，
+  并去掉 `finalize_paths` 调用（它只能跑一次，第二次会因片段已不存在而退出）。
+- `diagnostics`：`--selftest-env` 新增 `packer:` / `bundle:` 两行，一眼能看出跑在哪种打包形态下。
+
+**回归**：对拍 85/85、冒烟全通过、几何 8 项、pyflakes 0 undefined（26 条历史告警未动）。
+**打包态实测**：静默安装 → `packer: nuitka`、`app_root` 指向安装目录、`ffmpeg external: True`、
+templates OK；离屏启动 9 秒无崩溃日志；静默卸载 exit 0，桌面快捷方式与卸载注册表项均已清除，
+只留 `data/`（设计如此）。
+
+**未验证**：Qt 中文翻译（`qtbase_zh_CN.qm`）是否真的生效——需要肉眼打开颜色对话框看按钮语言；
+`--selftest`（selenium 段）未跑，装驱动要真实网络环境。
+
+---
+
+## v3.3 — 闭源发布：安装包、更新链路、抹掉 docstring
+
+对外版本 1.0。三件事互相咬合，必须一起做：
+
+**分发** —— 新增 `installer/steamneko.iss`（Inno Setup 6）。装 `{localappdata}\Programs\SteamNeko`，
+`PrivilegesRequired=lowest`，全程不要管理员权限。为什么不装 Program Files：那里只有管理员能写，
+每次自更新都要弹一次 UAC，而本项目没有代码签名证书 —— 那个弹窗的样式和杀软警告太像，
+会让一部分用户以为中招。`data/` 全外置、与 exe 同级；排除 `settings.json`（开发机配置，
+照搬会把作者的主题设置发给用户）与 `update.json`（首次启动按默认地址自动生成）。
+
+**更新** —— 清单地址从 `raw.githubusercontent.com` 换成 `releases/latest/download/version.json`。
+前者国内常年不通，且表现为**静默失败**：8 秒超时后程序什么都不说，用户永远停在旧版还不知道。
+清单新增 sha256 校验并优先于 md5 —— MD5 已可人为构造碰撞，不能当防篡改的证据。
+`manifest._migrate()` 负责把老用户配置里的旧地址自动换掉：升级只替换 exe、不碰 `data/`，
+不迁移就等于老用户永久失联。
+
+**加固** —— `steamneko.spec` 加 `optimize=2`。实测 exe 内 69 个模块里，带「不负责 / 调用方」
+设计说明的从 47 个降到 **0**；函数名与模块名仍在（Python 结构决定，无解）。
+不影响运行：已确认全项目无 `__doc__` 依赖。
+
+新增 `scripts/publish.py`：改版本号 → 打包 → 打安装包 → 算 sha256 → 生成清单 → 上传 Release。
+
+**安装实测通过**（此前一度以为被阻塞，实为两个坑叠加）：
+
+1. 用 `Start-Process ... -Wait` 走 `/VERYSILENT` 才拿得到真实退出码；从 Git Bash 直接调
+   `./SteamNeko-1.0-setup.exe` 会立刻返回、退出码不可信（曾误报 1）。
+2. 前一次安装进程尚未完全释放时立刻 `rm -rf` 安装目录再装，Inno 会静默失败（退出码 1、
+   无日志、无目录）。等前一个进程结束再装即正常 —— 排查安装器问题先看有没有残留进程。
+
+实测结果（全新用户目录）：装到 `%LOCALAPPDATA%\Programs\SteamNeko`，桌面快捷方式、
+开始菜单「SteamNeko」+「卸载 SteamNeko」、`HKCU\...\Uninstall\{...}_is1` 卸载项全部生成；
+装完直接跑 `SteamNeko.exe --selftest-env`：`app_root` 指向安装目录、`ffmpeg external: True`、
+`ffmpeg 9.0.2`、templates OK，`settings.json` 如设计般不存在（首次启动生成）。
+
+**注意**：`dist\SteamNeko.exe` 单独跑时 `templates: MISSING`、ffmpeg 回落到 PATH ——
+这是设计如此，`data/` 只由安装包提供，所以 README 里明确只让用户下安装包。
+
+**发布记录**：v1.0 已发布 → https://github.com/NYAGO666/SteamNeko/releases/tag/v1.0
+（资产两个：`SteamNeko-1.0-setup.exe` 96.9 MB + `version.json`，后者与
+`releases/latest/download/version.json` 是同一份内容）。拆分前的旧 v1.0 Release
+（双 exe 方案，`SteamNeko_Setup.exe` + `SteamNeko_update_only.exe`）已连同 tag 一起删除。
+
+---
+
+## v3.2.2 — 网络错误说得清楚了（抓取失败不再靠猜）
+
+**背景**：「获取背景」三条请求全失败，日志只有一行
+`<urlopen error [WinError 10061] 由于目标计算机积极拒绝，无法连接。>`。
+真实原因是系统代理指向 `127.0.0.1:7890` 但代理内核没跑 —— 同一个异常码在别的机器上
+也可能真的是站点宕机，两种故障的处置方式完全相反。
+
+- 新增 `neko/common/net.py`：`describe()` 把网络异常翻成可照做的句子；
+  `is_refused()` / `is_timeout()` 穿透 `URLError.reason` 与 `__cause__`；
+  `proxies()` 直接取 `urllib.getproxies()`（与发请求时同一套判定），
+  `registry_proxy()` 单独读注册表以区分「开关已关但残值还在」。
+- `services/fetch/music.py`：QQ 音乐重试 4 次后不再统一抛「页面打不开」，
+  改为「页面打不开（原因）」并 `from e` 保留异常链；网易云同样包装。
+- `jobs/fetch_job.py`：下载 UA 改用 `UA_DESKTOP` 常量，失败日志走 `describe()`。
+- 新增 `--selftest-net`：打印代理状态 + `steam.design` / `music.163.com` / `y.qq.com`
+  三站连通性与耗时，失败直接给结论。分支在 Qt 之前，起不来界面也能用。
+- 三组 UA 刻意**不**统一：站点按 UA 返回不同结构，改一个字符就可能从原图变成缩略图。
+
+**未采纳**：连接被拒时自动绕过代理重试。理由是强制走代理的内网环境会因此变成新的坑，
+而当前问题本质是「日志读不懂」，不是「连接策略不对」。
+
+**回归**：对拍 85/85、冒烟全通过、几何 8 项、pyflakes 0 undefined、54 模块 0 失败；
+`split.py` 的 `SKIP_WRITE` 补入 `music.py`、`fetch_job.py`，重放前后文件 md5 全一致。
+
+---
+
+## v3.2 — 结构重构（本次）
+
+把 8,087 行单文件拆为 `neko/` 包，**只搬代码，不改逻辑**。验证方式：
+
+- 逐函数对拍 85 项全等（返回值 / ffmpeg 参数字符串 / 图像像素 sha256）
+- 52 个模块导入零失败，`pyflakes` 零 undefined
+- offscreen 冒烟：构造主窗口、五页切换、全部主题、两个对话框、关窗清理
+- 几何性质测试 8 项
+
+两处必要修正（修复原有缺陷，非行为变化）：
+
+1. `app_root_dir()` 原按"本文件所在目录是否叫 neko"判断，拆分后该目录叫 `common`，
+   开发态会把 `neko/common` 当程序根。改为向上寻找项目标记 + `STEAMNEKO_ROOT` 覆盖。
+2. `app/main.py` 的 Qt 与界面 import 延迟到 `main()` 内，保证崩溃钩子先于 PySide6 加载。
+
+---
+
+## v3.2.1 — 打包与发布：把 ffmpeg 固定为外置
+
+`ffmpeg_path()` 一直是"外置优先"，但打包分析器不会读代码意图：
+
+- **根因**：`locate.py` 里那句 `import imageio_ffmpeg` 兜底，会被 PyInstaller 静态分析跟进去，
+  把这个包自带的 `ffmpeg-win-x86_64-v9.0.2.exe`（100.5 MB）打进 exe。运行时永远走第 1 档
+  （外置 `data/bin/`），这份内嵌副本一次都不会执行 —— 所以"内置 ffmpeg"不是设计选择，
+  是打包器的默认行为。
+  → 约束：`steamneko.spec` 的 `excludes` 必须含 `imageio_ffmpeg`、`imageio`。
+  → 反向的坑：`selenium.webdriver` / `websocket-client` 是动态 import，要进 `hiddenimports`。
+    同一个 spec 里两种相反操作，别搞混。
+- **实测**：excludes 生效后 exe **67.0 MB**；不去掉是 167 MB，且这 100 MB 会进入
+  **每一次自更新**的下载流量。
+- **二次根因（打包缓存）**：`PyInstaller` 不带 `--clean` 时，改了入口脚本重新打包，
+  产物仍跑旧代码 —— 症状是"新加的命令行参数不生效、直接开界面"，排查了半小时。
+  → 约束：发版命令写死 `--clean`。
+
+新增：
+
+- `--selftest-env`：只查环境（路径解析、外置资源是否到位、ffmpeg 到底是哪一份），
+  毫秒级、不联网、不起浏览器。`--selftest` 保留为"环境 + selenium"，慢、依赖网络。
+  自检分支移到 Qt 之前，界面模块有问题时诊断仍能跑。
+- `scripts/build_release.py`：组装 `dist/release/SteamNeko/`（exe + data），校验
+  `data/bin/ffmpeg.exe` 等必需文件，并排除 `settings.json` / `update.json` 这类用户数据。
+  理由：exe 缺了同级 data **不会崩，只是第一次导出媒体才失败**，属于最难排查的故障类型。
+- `scripts/split.py` 增加 `SKIP_WRITE`：`app/main.py`、`app/diagnostics.py` 已手改，
+  重放时跳过，避免把上面的改进回退掉（重放前后 70 个文件 md5 完全一致）。
+
+---
+
+## v3.1 — 背景切割预览视窗看不到图
+
+- 根因：v2.8 修 `QImage` 悬空时，`PreviewWidget.set_image` 把 try 块误插到
+  `if img is None: return` 之后 → 死代码，`pm` 从未定义 → 正常图片走到
+  `self._pixmap = pm` 抛 `UnboundLocalError` → 预览空白。
+- 修法：try 块移到 `return` 之前。`QuintPreviewWidget` 同类代码本就正确（try 在 else 里）。
+- 验证：静态图 `_pixmap` 正常、比例 1.778、`paintEvent` 零异常；动态视频抽 60 帧循环播放正常。
+
+## v3.0 — 点"开始切割"卡在"准备中"、取消无效
+
+- 根因 1：`QuintWorker.__init__` 用 `self.start` 存入点，**覆盖了 `QThread.start()` 方法**，
+  `self.worker.start()` 调到的是浮点数 → `TypeError`、线程从未启动 → 永远"准备中"，
+  取消因 `isRunning()` 为 False 也无效。改名 `t_start` / `t_end`。
+  → 约束：**QThread 子类的字段不得叫 `start` / `end`**，边界对象统一 `ClipRange(t_start, t_end)`。
+- 根因 2：选区时长用输出侧 `-t`，**只对第一个 `-map` 生效**，后 4 段漏切整片，
+  5 段帧数不一致（30 vs 113）、校验失败全部丢弃。改为 filter graph 内 `trim=duration` 对 5 路统一截断。
+- 验证：选区 1~3 秒切出 5 段均 150×449 / 30 帧 / 2 秒，6.8 秒完成。
+
+## v2.9 — 拖动 / 播放 / 停止非常卡
+
+- 拖动卡：`mouseMove` 每次都发 `seekRequested` → 每个移动启动一个 AV1 seek 进程（0.3~3s），
+  `stop()` 用 `subprocess.run` 不可中断，连续拖动堆积几十个解码进程 → CPU 爆满。
+  改为拖拽中只更新手柄、`mouseRelease` 才 seek 一次；`SeekFrameWorker` 改 Popen 可 kill + 120ms 防抖。
+- 播放卡：每次 `-ss/-t` 重新解码。改为导入时抽全片帧缓存，播放选区从缓存按时间过滤，零 ffmpeg。
+- 实测：拖动 30 次触发 0 次 seek、松手 1 次；播放响应 0.5ms、停止 0.0ms。
+
+## v2.8 — 导入视频后卡死闪退
+
+- 根因：`TimelineWidget.paintEvent` / `PreviewWidget.paintEvent` 用了 PySide6 **不存在的**
+  `drawPixmap(QRectF|QRect, QPixmap)` 重载，真实事件循环下每帧抛 `TypeError`，
+  被 Qt 吞掉只打印 "Error calling Python override of paintEvent" —— 刷屏拖垮事件循环 → 卡死闪退。
+  手动 `processEvents` 测试不触发（控件尺寸未定），只有真实 `app.exec()` 才复现。
+- 另修：`QImage(bytes buffer)` **不拷贝数据**，临时 `bytes` 被 GC 后悬空 → 全部加 `.copy()`。
+  → 约束：`media/` 只产出 `bytes`，转 `QImage` 一律在 UI 侧做且必须 `.copy()`。
+- 加固：`faulthandler` 崩溃堆栈落盘到 exe 同目录 `_crash_log.txt`。
+
+## v2.7 — AV1/WebM 缩略图卡死闪退（真正根因）
+
+- 用户视频是 AV1 编码 WebM，**逐个 `-ss` seek 越往后越慢**（0.3s→3.3s），40 张要 71 秒、
+  CPU 满载 + 内存堆积导致卡死闪退。
+- 改回"一次顺序解码 + fps 滤镜均匀取帧 + 管道输出 PNG"：同一 AV1 文件 71 秒 → 3.8 秒（20 倍）。
+  v2.6 曾误判"fps 会全片解码"，其实顺序解码本就只读一遍，逐个 seek 才是灾难。
+  → 约束：**视频缩略图必须一次顺序解码，绝不逐个 seek**。
+
+## v2.6 — 导入视频很卡 + 闪退
+
+- 崩溃根因：`ThumbWorker` 在工作线程创建 `QPixmap`（Qt 禁止），改为只产出 `QImage`，主线程转 `QPixmap`。
+- 加固：抽帧可随时中断、ffmpeg 调用加超时、重复导入先停旧线程。
+
+## v2.5 — 五等分片段选择轨道
+
+- 缩略图铺底 + 时间刻度，两端手柄可拖动或用【打入点/打出点】按钮选区。
+- 点击轨道精确抽帧定位播放头；【播放选区】从入点播到出点自动停；切割只处理选区区间。
+
+## v2.4 — 动态预览
+
+- 背景切割 / 五等分导入 GIF、视频后，预览窗循环播放动画（后台抽帧 + QTimer 驱动）。
+- 预览窗按素材比例自适应，图完整铺满无黑边；极端比例自动降级为模糊背景填充。

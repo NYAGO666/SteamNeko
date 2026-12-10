@@ -102,3 +102,120 @@ def launch_updater(old_exe, new_exe, extra_copies=None):
         return bat
     except Exception:
         return None
+
+
+# ------------------------------------------------------------ 安装包模式 ----
+# 1.0 的自动更新只会「把下载物改名顶替 SteamNeko.exe」，碰上 Inno 安装包是错的：
+# 顶替成功也只是启动了个安装向导（用户一取消就没程序可开），顶替失败则静默退出，
+# 用户看到的就是「进度条走完，窗口消失，什么都没发生」。
+# 1.1 起按下载物类型分流：安装包交给 /VERYSILENT 静默安装，裸 exe 才走顶替。
+
+INNO_MAGIC = b"Inno Setup Setup Data"
+
+
+def is_inno_setup(path):
+    """判断下载物是不是 Inno Setup 安装包。
+
+    不看扩展名（下载后统一叫 SteamNeko_new.exe）。Inno 把 setup.e32 编进
+    exe 头部，里面带 "Inno Setup Setup Data (6.x)" 标记（实测在 0.7 MB 处），
+    所以读前 8 MB 就够，不用整读 100 MB。
+    """
+    try:
+        if os.path.getsize(path) < 64 * 1024:
+            return False
+        with open(path, "rb") as f:
+            head = f.read(8 * 1024 * 1024)
+        return INNO_MAGIC in head
+    except Exception:
+        return False
+
+
+def write_installer_script(setup_exe, install_dir, pid, bat_path,
+                           updater_log, install_log):
+    """写出「等程序退出 → 静默跑安装包 → 把程序开回来」的 bat。
+
+    与 write_updater_script 的区别：不动 exe 文件，交给安装包自己装，
+    这样 data/、字体、内置扩展才会一起到位（顶替 exe 装不了这些）。
+
+    三重等待，缺一不可：
+      1. 等主 PID 消失 —— Python 进程退出；
+      2. 等所有同名 SteamNeko.exe 消失 —— PyInstaller 单文件模式的引导进程
+         比 Python 进程晚退出几百毫秒，攥着 exe 句柄的正是它；
+      3. 再空等 2 秒 —— 让文件句柄和 _MEI 解包目录彻底释放。
+    少了第 2、3 步，安装包会因为「文件被占用」直接失败，这正是 1.0 的死法。
+    """
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",
+        f'set "SETUP={setup_exe}"',
+        f'set "TARGET={install_dir}"',
+        f'set "OLD_PID={pid}"',
+        f'set "LOG={updater_log}"',
+        'echo [%DATE% %TIME%] updater start >> "%LOG%"',
+        "set /a WAIT_N=0",
+        ":wait_pid",
+        'tasklist /FI "PID eq %OLD_PID%" 2>nul | findstr /I /C:"%OLD_PID%" >nul',
+        "if errorlevel 1 goto wait_image",
+        "ping -n 2 127.0.0.1 >nul",
+        "set /a WAIT_N+=1",
+        "if %WAIT_N% LSS 60 goto wait_pid",
+        'echo [%DATE% %TIME%] wait pid timeout >> "%LOG%"',
+        ":wait_image",
+        "set /a WAIT_M=0",
+        ":wait_image_loop",
+        'tasklist /FI "IMAGENAME eq SteamNeko.exe" 2>nul | findstr /I /C:"SteamNeko.exe" >nul',
+        "if errorlevel 1 goto settle",
+        "ping -n 2 127.0.0.1 >nul",
+        "set /a WAIT_M+=1",
+        "if %WAIT_M% LSS 15 goto wait_image_loop",
+        'echo [%DATE% %TIME%] wait image timeout >> "%LOG%"',
+        ":settle",
+        "ping -n 3 127.0.0.1 >nul",
+        'if not exist "%SETUP%" goto reopen',
+        'echo [%DATE% %TIME%] run setup >> "%LOG%"',
+        '"%SETUP%" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL '
+        '/CLOSEAPPLICATIONS /DIR="%TARGET%" /LOG="' + install_log + '"',
+        'echo [%DATE% %TIME%] setup exit=%ERRORLEVEL% >> "%LOG%"',
+        ":reopen",
+        # 装没装成都要把程序开回来：开回来是旧版至少还能用，
+        # 比「点完更新窗口就消失、桌面什么都没有」强得多。
+        'if exist "%TARGET%\\SteamNeko.exe" start "" "%TARGET%\\SteamNeko.exe"',
+        'echo [%DATE% %TIME%] reopened >> "%LOG%"',
+        'del "%SETUP%" >nul 2>&1',
+        'del "%~f0" >nul 2>&1',
+    ]
+    # 用 CRLF：cmd 对只带 LF 的 bat 解析 goto 标签时并不可靠
+    with open(bat_path, "w", encoding="utf-8", newline="") as f:
+        f.write("\r\n".join(lines) + "\r\n")
+    return bat_path
+
+
+def launch_installer(setup_exe, install_dir, pid=None):
+    """生成并启动静默安装更新器，随后主程序即可退出。返回 bat 路径或 None。
+
+    日志写到 %TEMP%\\steamneko_updater.log（更新器自记）与
+    %TEMP%\\steamneko_install.log（Inno 安装包自记），出问题先看这两个文件。
+    """
+    import tempfile
+    try:
+        setup_exe = os.path.abspath(setup_exe)
+        install_dir = os.path.abspath(install_dir)
+        temp = tempfile.gettempdir()
+        bat = os.path.join(temp, f"steamneko_installer_{os.getpid()}.bat")
+        updater_log = os.path.join(temp, "steamneko_updater.log")
+        install_log = os.path.join(temp, "steamneko_install.log")
+        write_installer_script(setup_exe, install_dir, pid or os.getpid(),
+                               bat, updater_log, install_log)
+        creation = 0x08000000 if sys.platform == "win32" else 0  # CREATE_NO_WINDOW
+        startup = None
+        if sys.platform == "win32":
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = 0  # SW_HIDE
+        subprocess.Popen(["cmd", "/c", bat], creationflags=creation,
+                         startupinfo=startup,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        return bat
+    except Exception:
+        return None

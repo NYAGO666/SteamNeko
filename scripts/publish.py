@@ -134,6 +134,9 @@ def write_manifest(v, setup, notes):
         "download_url": f"https://github.com/{REPO}/releases/download/{tag}/{os.path.basename(setup)}",
         "sha256": digest,
         "size": size,
+        # 明确告诉客户端「下载物是 Inno 安装包」：1.1 起按这个字段走静默安装，
+        # 而不是把安装包改名顶替 exe（那正是 1.0→1.1 更新失败的原因）。
+        "kind": "inno",
         "changelog": [notes] if notes else [],
         "release_page": RELEASE_PAGE,
     }

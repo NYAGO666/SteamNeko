@@ -118,6 +118,8 @@ class UpdateDownloadWorker(QThread):
                         self.progress.emit(pct_lo, f"{label} {got / 1024 / 1024:.1f} MB")
         if got < 1024:
             raise RuntimeError("下载到的文件太小，可能被服务器拦截：" + label)
+        # 大包算 sha256 要几秒，先把进度顶到本段上限，别让用户以为卡死
+        self.progress.emit(max(pct_lo, pct_hi - 1), f"{label} 校验完整性...")
         md5_actual = sha_actual = ""
         if expect_sha256:
             sha_actual = file_sha256(tmp)
@@ -148,6 +150,15 @@ class UpdateDownloadWorker(QThread):
             os.makedirs(outdir, exist_ok=True)
             final = os.path.join(outdir, "SteamNeko_new.exe")
             tmp = final + ".part"
+            # 上次已经下完、但替换/安装没走完（关得早、安装包被占用等）：
+            # 校验一致就直接复用，别让用户再等 100 MB。校验不过当没有。
+            if (self.expected_sha256 and os.path.isfile(final)
+                    and file_sha256(final) == self.expected_sha256):
+                self.progress.emit(100, "已有完整安装包，准备安装...")
+                self.ok.emit({"path": final, "md5": "",
+                              "sha256": self.expected_sha256,
+                              "extra_copies": []})
+                return
             # 有 ffmpeg 任务时，exe 占进度 0~60%，ffmpeg 占 60~100%
             exe_hi = 60 if self.ffmpeg_url.startswith(("http://", "https://")) else 100
             self.progress.emit(0, "下载新版程序...")

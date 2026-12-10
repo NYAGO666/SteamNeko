@@ -31,6 +31,7 @@ from neko.common.formats import ALL_EXTS
 from neko.common.formats import GIF_INPUT_EXTS
 from neko.common.formats import QUINT_INPUT_EXTS
 from neko.common.json_store import load_text_templates
+from neko.common.paths import app_root_dir
 from neko.common.paths import resource_path
 from neko.jobs.player import PreviewPlayer
 from neko.jobs.update_jobs import UpdateCheckWorker
@@ -41,6 +42,8 @@ from neko.ui.dialogs.text_templates import TextTemplateDialog
 from neko.ui.paths import default_output_dir
 from neko.updater.manifest import load_update_config
 from neko.updater.manifest import update_config_ready
+from neko.updater.script import is_inno_setup
+from neko.updater.script import launch_installer
 from neko.updater.script import launch_updater
 from neko.version import APP_TITLE
 from neko.version import APP_VERSION
@@ -203,9 +206,14 @@ class ShellMixin:
 
         def on_ok(result):
             dlg.setLabelText("正在安装更新...")
-            bat = launch_updater(runtime.exe_path() or sys.executable,
-                                 result.get("path", ""),
-                                 result.get("extra_copies") or [])
+            path = result.get("path", "")
+            # 下载物是安装包时必须静默跑安装程序：改名顶替 exe 只会得到一个
+            # 需要用户点向导的安装包，顶替失败则窗口直接消失（1.0 的故障）。
+            if info.get("kind") == "inno" or is_inno_setup(path):
+                bat = launch_installer(path, app_root_dir())
+            else:
+                bat = launch_updater(runtime.exe_path() or sys.executable, path,
+                                     result.get("extra_copies") or [])
             if not bat:
                 dlg.close()
                 QMessageBox.warning(self, "更新失败", "无法启动更新器，请检查临时目录权限。")

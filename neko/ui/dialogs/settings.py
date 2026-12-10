@@ -29,6 +29,7 @@ from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtWidgets import QWidget
 
 from neko.common import runtime
+from neko.common.paths import app_root_dir
 from neko.common.paths import resource_path
 from neko.jobs.update_jobs import UpdateCheckWorker
 from neko.jobs.update_jobs import UpdateDownloadWorker
@@ -38,6 +39,8 @@ from neko.ui.theme.apply import save_theme_pref
 from neko.ui.theme.palette import THEMES
 from neko.updater.manifest import load_update_config
 from neko.updater.manifest import update_config_ready
+from neko.updater.script import is_inno_setup
+from neko.updater.script import launch_installer
 from neko.updater.script import launch_updater
 from neko.version import APP_VERSION
 from neko.version import version_newer
@@ -272,6 +275,7 @@ class SettingsDialog(QDialog):
         lay.addWidget(hint)
         self._update_worker = None
         self._dl_worker = None
+        self._dl_info = {}   # 本次下载对应的清单，_on_dl_ok 里判断装的是安装包还是裸 exe
         self._latest_info = None
         return page
 
@@ -364,6 +368,7 @@ class SettingsDialog(QDialog):
         self.update_progress.setVisible(True)
         self.btn_cancel_dl.setVisible(True)
         self.update_status.setText("准备下载...")
+        self._dl_info = info
         self._dl_worker = UpdateDownloadWorker(
             url, info.get("md5") or "",
             ffmpeg_url=info.get("ffmpeg_url") or "",
@@ -412,8 +417,12 @@ class SettingsDialog(QDialog):
         """下载并校验通过 → 启动独立更新器 → 退出主程序。"""
         self.update_status.setText("正在安装更新...")
         new_exe = result.get("path", "")
-        old_exe = runtime.exe_path() or sys.executable
-        bat = launch_updater(old_exe, new_exe, result.get("extra_copies") or [])
+        # 安装包走静默安装；只有裸 exe 才做「顶替旧 exe」那套
+        if (self._dl_info or {}).get("kind") == "inno" or is_inno_setup(new_exe):
+            bat = launch_installer(new_exe, app_root_dir())
+        else:
+            old_exe = runtime.exe_path() or sys.executable
+            bat = launch_updater(old_exe, new_exe, result.get("extra_copies") or [])
         if not bat:
             self._on_dl_fail("无法启动更新器（临时目录不可写或权限不足）")
             return

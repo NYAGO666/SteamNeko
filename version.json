@@ -2,10 +2,11 @@
   "version": "1.1",
   "date": "2026-12-10",
   "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.1/SteamNeko-1.1-setup.exe",
-  "sha256": "6e357bea7f5aefb645bdde6ce23ed7bee518e31d17d27d9994798b264a8b17c3",
-  "size": 104055165,
+  "sha256": "c8b4c6ad9250a4de210d207da84daacc465b17ba6a1ca3f44995a8bdf7ac5af2",
+  "size": 104062336,
+  "kind": "inno",
   "changelog": [
-    "v1.1：工坊上传不再要求用户自己装浏览器扩展，扩展随安装包分发；启动前增加浏览器预检。"
+    "修复了自动更新下载完成后窗口关闭、程序没有重新打开的问题"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

@@ -18,6 +18,62 @@ Steam 工具箱：把 Steam 个人资料背景做成可上传的素材。
 
 ---
 
+## v3.8 — 自动更新：安装包走静默安装，不再顶替 exe（对外 1.1）
+
+1.1 发出去当天，作者自己的 1.0 点了「立即更新」，进度条走到 99%，窗口关了，然后什么都没有——
+再打开还是 1.0。这不是个例，**所有 1.0 用户都会遇到**。
+
+**一、现象背后的两个错叠在一起。**
+
+1.0 的更新器只有一种动作：把下载物改名顶替 `SteamNeko.exe`，再 `start` 它。
+但 1.1 的 `download_url` 指向的是 Inno 安装包（`SteamNeko-1.1-setup.exe`，104 MB）。
+顶替成功也只是把一个安装包摆在了 exe 的位置，启动它等于弹安装向导；
+用户一旦在向导里取消，桌面上就再也没有能双击的程序了。
+
+**二、真正让它「什么都没发生」的，是文件占用。**
+
+现场证据（C:\Users\Admin\AppData\Local\Programs\SteamNeko）：
+
+| 文件 | 大小 | 时间 |
+|---|---|---|
+| `SteamNeko.exe` | 69,202,561 | Dec 9 18:32 |
+| `SteamNeko.exe.bak` | 69,202,561 | Dec 9 18:32 |
+
+两个一模一样大、时间戳相同，说明备份 `copy` 成功了、`copy NEW → OLD` 失败了，
+于是走了 `:restore_backup` 分支——而那个分支**不重启程序就直接 cleanup 退出**。
+
+失败的根源是 PyInstaller 单文件模式有两个进程：跑 Python 的子进程，和攥着 exe 文件
+句柄的引导进程。bat 只 `tasklist` 查了子进程 PID，子进程一退就立刻动手 copy，
+引导进程还在清理 `_MEI` 解包目录，exe 仍被独占 → `copy` 必失败。**这是必然而不是偶发。**
+
+**三、修法：按下载物类型分流，安装包交给安装包自己装。**
+
+- `version.json` 新增 `"kind": "inno"`；客户端同时用 `is_inno_setup()` 嗅探文件头
+  的 `Inno Setup Setup Data` 标记（实测在 0.7 MB 处），清单字段缺失也能判对。
+- 是安装包 → `launch_installer()`：`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+  /NOCANCEL /CLOSEAPPLICATIONS /DIR=<原目录>`，顺带把 `data/`、字体、内置扩展一次装到位
+  ——这是「顶替 exe」永远做不到的。
+- 不是安装包（裸 exe，给以后留的路）→ 仍走 `launch_updater()` 顶替。
+- **三重等待**：①等主 PID 消失 ②等所有同名 `SteamNeko.exe` 消失（引导进程）
+  ③再空等 2 秒。少了后两步必失败。
+- **无论装没装成，最后都把程序开回来**。开回来是旧版至少还能用，比「窗口消失、
+  桌面空空」强得多。
+- 全程写日志：`%TEMP%\steamneko_updater.log`（更新器）与 `steamneko_install.log`
+  （Inno 自己的），下次再出问题不用猜。
+- 已下完但没装成的包会复用（校验 sha256 一致就跳过重下），不用再等 100 MB。
+
+**四、一处改不掉的旧债，必须写在明面上。**
+跑这段逻辑的是**用户机器上的 1.0 代码**，1.1 改得再好也救不了那一次更新。
+1.0 用户的自动更新会失败，只能手动下载安装包。这版之后（1.1 → 1.2 起）才真正正常。
+发布说明里必须写清楚，否则用户会以为程序坏了。
+
+实测：拿 1.1 安装包跑完整条静默安装链路，`setup exit=0`、
+`Installation process succeeded`、`Need to restart Windows? No`，6.2 秒装完，
+随后自动拉起 1.1 并留下启动记录；exe 从 69,202,561 变为 69,204,808，
+`data/resource/extension/` 到位。
+
+---
+
 ## v3.7 — 工坊上传：扩展内置，用户不用再自己装插件（对外 1.1）
 
 1.0 首发当天就有朋友报：点「创意工坊上传」，弹出「未找到 Steam GIF Uploader 扩展

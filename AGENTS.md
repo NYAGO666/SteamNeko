@@ -27,7 +27,7 @@ app → ui (theme) → jobs → services → updater / media (geometry → image
 
 ---
 
-## 七条硬规则
+## 八条硬规则
 
 1. **`common/` `media/` `updater/` `services/` 里不许出现 `PySide6`。** 例外只有 `ui/theme/`。
 2. **`media/image/` 与 `media/ffmpeg/` 不许互相 import。** 共享的数学只能进 `media/geometry.py`。这是"预览等于输出"的唯一保证。
@@ -36,6 +36,7 @@ app → ui (theme) → jobs → services → updater / media (geometry → image
 5. **路径一律走 `common/paths.py`。** 内置资源用 `bundled()`，`data/` 下资源用 `external()`。判定"是否打包"、取"真实 exe 路径"一律走 `common/runtime.py` —— 它是全项目**唯一**允许出现 `sys.frozen` / `_MEIPASS` / `__compiled__` / `sys.executable` 的文件（Nuitka onefile 下 `sys.executable` 指向 `%TEMP%`，直接用它必然出错）。
 6. **不许新建 `utils.py` / `helpers.py` / `common.py` 这类单文件垃圾抽屉。** `common/` 是目录，下辖六个有明确职责的文件，不受此限；判据是"能不能一句话说清这个文件的职责"。
 7. **模块级可变状态只能通过函数读，不许 `from x import 变量`。** `from neko.ui.theme.apply import CURRENT_THEME` 拿到的是导入那一刻的快照，`apply_theme` 的 `global` 改不到它——设置对话框每次 `showEvent` 都用旧副本重新 apply，表现为「换个主题、再点设置就跳回经典 Steam」。写 `current_theme()` 这类访问函数。同理适用于 `load_update_config()` 之类的"当前值"。
+8. **更新流程必须按下载物类型分流。** 清单里有 `kind: "inno"` 或 `is_inno_setup()` 嗅到安装包，只能走 `launch_installer()` 静默安装；**绝不能**用 `launch_updater()` 把安装包改名顶替 `SteamNeko.exe`（1.0 就是这么死的，见 CHANGELOG v3.8）。另外，等进程退出要等**同名 exe 全部消失**再空等 2 秒：PyInstaller 单文件模式的引导进程比 Python 进程晚退，攥着 exe 句柄的是它，只查 PID 必然 copy 失败。
 
 另外四条容易踩的：
 

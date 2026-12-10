@@ -1,11 +1,11 @@
 {
-  "version": "1.0",
-  "date": "2026-12-09",
-  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.0/SteamNeko-1.0-setup.exe",
-  "sha256": "3e6dd43ab4604afce0be78a72640b2732329c03a4258a1d01d9658d8ab0eab1b",
-  "size": 101630566,
+  "version": "1.1",
+  "date": "2026-12-10",
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.1/SteamNeko-1.1-setup.exe",
+  "sha256": "6e357bea7f5aefb645bdde6ce23ed7bee518e31d17d27d9994798b264a8b17c3",
+  "size": 104055165,
   "changelog": [
-    "首个公开版本：背景切割 / GIF 压缩 / 五等分切割 / 素材获取 / 上传引导。单文件安装版，外置 ffmpeg，支持自动更新。"
+    "v1.1：工坊上传不再要求用户自己装浏览器扩展，扩展随安装包分发；启动前增加浏览器预检。"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

@@ -18,6 +18,43 @@ Steam 工具箱：把 Steam 个人资料背景做成可上传的素材。
 
 ---
 
+## v3.7 — 工坊上传：扩展内置，用户不用再自己装插件（对外 1.1）
+
+1.0 首发当天就有朋友报：点「创意工坊上传」，弹出「未找到 Steam GIF Uploader 扩展
+（jeoaabmjgoolmbhimhimihpkcmdhhlaj）」，而且**浏览器窗口根本没开，也没有 Steam 登录页**。
+
+**一、报错之所以长这样，是因为它在启动浏览器之前就死了。**
+`_run_workshop_chat` 的顺序是先 `_find_chat_extension_dir()`、再 `_new_driver()`、
+最后 `d.get(CHAT_WORKSHOP_URL)`。第一步找不到扩展就 `raise`，后面两行永远不执行——
+所以不是「登录页没弹出来」，是浏览器压根没被拉起来。看到「没弹登录窗口」这个描述，
+基本可以直接定位到这一步。
+
+**二、根因是默认了「用户机器上装过这个扩展」。**
+1.0 只查三处浏览器配置里的 `Extensions/jeoaab…/` 目录，那是 Chrome 从商店装完扩展
+留下的副本。而 README 从头到尾没提过要装插件——等于默认全世界都装了这个俄罗斯人写的扩展。
+
+**三、修法是让扩展跟着程序走。**
+扩展的解压态就是 21 个文件、2.8 MB，`manifest.json` 里带 `key`，所以从任意目录
+「加载已解压的扩展」得到的 ID 仍然是 `jeoaab…`，注入的 content script 行为与商店版一致。
+于是把这批文件原样放进 `data/resource/extension/steam-gif-uploader/`（`data/` 本来就是
+外置、随安装包分发），查找顺序改成：
+
+1. `STEAM_GIF_EXTENSION_DIR` 环境变量（排障时能临时指向任意副本）
+2. **内置副本**（正常情况下永远命中这一条）
+3. 浏览器里已装的那份（旧行为，留作兜底）
+
+`_new_driver` 里 Chrome 137+ 走 CDP `Extensions.loadUnpacked`、Edge 走 `--load-extension`
+的两条加载路径一行没动，只是喂给它的目录换了。现在 `测试机没装扩展` 也能直接上传。
+
+**四、顺带补了浏览器预检。** 以前设置里选了 Chrome 但机器上只有 Edge，Selenium 会抛
+`session not created` 的英文栈，用户看不懂也猜不到。现在启动前先探 `chrome.exe` /
+`msedge.exe`，没有就直接说「这台电脑上没找到 Chrome，请安装或去设置里换成 Edge」。
+
+> 内置的扩展副本未做任何代码修改，来源与版权声明见 `licenses/README.md`。
+> 若原作者对再分发有意见，删掉 `data/resource/extension/` 并在 issue 里说一声即可回退。
+
+---
+
 ## v3.6 — 主题：底色钉死深色；换主题不再被顶回经典（对外 1.0）
 
 两处都是 v1.0 用户实测报的：同一份程序，朋友的机器是**白底 + 深蓝按钮**的混搭，

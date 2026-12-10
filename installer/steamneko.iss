@@ -20,10 +20,10 @@
 
 #define MyAppName "SteamNeko"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0"
+  #define MyAppVersion "1.1"
 #endif
 #ifndef MyAppVersionTuple
-  #define MyAppVersionTuple "1.0.0.0"
+  #define MyAppVersionTuple "1.1.0.0"
 #endif
 #define MyAppPublisher "五步猫"
 #define MyAppExeName "SteamNeko.exe"

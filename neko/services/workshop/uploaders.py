@@ -11,9 +11,11 @@ from PySide6.QtCore import Signal
 
 from neko.common.paths import resource_path
 from neko.media.geometry import QUINT_MAX_BYTES
+from neko.services.workshop.constants import BUNDLED_EXTENSION_DIR
 from neko.services.workshop.constants import CHAT_UPLOADER_ID
 from neko.services.workshop.constants import CHAT_WORKSHOP_URL
 from neko.services.workshop.constants import STEAM_GIF_EXTENSION_ID
+from neko.services.workshop.constants import STEAM_GIF_EXTENSION_STORE
 from neko.services.workshop.constants import WORKSHOP_URL
 
 
@@ -257,16 +259,45 @@ class UploadWorker(QThread):
 
     @staticmethod
     def _find_chat_extension_dir():
-        """找到用户机器上已安装的 Steam GIF Uploader 扩展目录。
+        """定位 Steam GIF Uploader 扩展目录（解压态，含 manifest.json）。
 
-        扩展 ID 固定（manifest 里带 key），版本目录会变，所以取 ID 目录下
-        含 manifest.json 的那个子目录。也可用环境变量 STEAM_GIF_EXTENSION_DIR
-        手动指定（换机器/便携版 Chrome 时用）。找不到就返回 None。"""
+        【v1.1 变更】优先用随安装包分发的内置副本
+        （data/resource/extension/steam-gif-uploader）。
+        v1.0 只认用户浏览器里装过的那份，没装过的人一上传就报
+        「未找到 Steam GIF Uploader 扩展」——1.0 首发后的真实事故。
+        现在扩展跟着程序走，用户机器上什么都不用装。
+
+        查找顺序：
+          1. 环境变量 STEAM_GIF_EXTENSION_DIR（手动指定，调试/换机用）
+          2. 内置副本
+          3. 浏览器里已安装的（Chrome / Edge / Chromium 的 Default 配置）
+        返回扩展目录绝对路径；三处都没有才返回 None。"""
         import glob
+
+        def has_manifest(base):
+            """base 本身或它的第一层子目录里有 manifest.json 就算命中。"""
+            if not base or not os.path.isdir(base):
+                return None
+            if os.path.isfile(os.path.join(base, "manifest.json")):
+                return base
+            for d in sorted(glob.glob(os.path.join(base, "*")), reverse=True):
+                if os.path.isfile(os.path.join(d, "manifest.json")):
+                    return d
+            return None
+
+        # 1) 环境变量优先（排障时能临时指向任意副本）
         env = os.environ.get("STEAM_GIF_EXTENSION_DIR", "").strip()
-        candidates = []
         if env:
-            candidates.append(env)
+            found = has_manifest(env)
+            if found:
+                return found
+
+        # 2) 内置副本：安装包自带，永远存在
+        bundled = has_manifest(resource_path(BUNDLED_EXTENSION_DIR))
+        if bundled:
+            return bundled
+
+        # 3) 用户自己装过的（旧行为，保留兜底）
         local = os.environ.get("LOCALAPPDATA", "")
         if local:
             for browser_part in (
@@ -276,13 +307,9 @@ class UploadWorker(QThread):
             ):
                 base = os.path.join(local, browser_part, "Default", "Extensions",
                                     STEAM_GIF_EXTENSION_ID)
-                candidates.append(base)
-        for base in candidates:
-            if not base or not os.path.isdir(base):
-                continue
-            for d in sorted(glob.glob(os.path.join(base, "*")), reverse=True):
-                if os.path.isfile(os.path.join(d, "manifest.json")):
-                    return d
+                found = has_manifest(base)
+                if found:
+                    return found
         return None
 
     @staticmethod
@@ -325,6 +352,33 @@ class UploadWorker(QThread):
                     pass
         return cls(options=opt)
 
+    @staticmethod
+    def _find_browser_exe(browser):
+        """找 chrome.exe / msedge.exe 的绝对路径；找不到返回 None。
+
+        v1.0 启动浏览器前没有任何预检：设置里选了 Chrome 但机器上只装了 Edge 时，
+        Selenium 会抛一段英文报错（session not created），用户完全看不懂。
+        这里提前探一下，好在关闭浏览器前就把人话说清楚。"""
+        import shutil
+
+        rels = {
+            "chrome": (r"Google\Chrome\Application\chrome.exe", "chrome.exe"),
+            "edge": (r"Microsoft\Edge\Application\msedge.exe", "msedge.exe"),
+        }
+        rel, exe = rels.get(browser, ("", ""))
+        if not rel:
+            return None
+        for base in (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                     os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+                     os.environ.get("LOCALAPPDATA", "")):
+            if not base:
+                continue
+            p = os.path.join(base, rel)
+            if os.path.isfile(p):
+                return p
+        # 非标准安装位置（便携版 / 自定义目录）交给 PATH 兜底
+        return shutil.which(exe) or None
+
     def _new_driver(self, extension_dir=None):
         """按原版：Edge/Chrome，page_load_strategy='eager' 加快加载。
         优先用本机缓存驱动（跳过联网检查，秒开）；没有缓存才让 Selenium Manager 匹配。
@@ -338,6 +392,13 @@ class UploadWorker(QThread):
             from selenium.webdriver.chrome.options import Options as Opt
         else:
             raise RuntimeError("不支持的浏览器：" + self.browser)
+        # 【v1.1】启动前先确认浏览器真的装了，否则报人话
+        if not self._find_browser_exe(self.browser):
+            name = "Chrome" if self.browser == "chrome" else "Edge"
+            other = "Edge" if self.browser == "chrome" else "Chrome"
+            raise RuntimeError(
+                f"这台电脑上没找到 {name} 浏览器。\n"
+                f"请先安装 {name}，或者到设置里把上传用的浏览器换成 {other} 再试。")
         opt = Opt()
         opt.page_load_strategy = "eager"
         # 只加最小必要参数：不能加 headless（要用户手动登录），不禁用 JS
@@ -478,11 +539,15 @@ class UploadWorker(QThread):
 
         ext_dir = self._find_chat_extension_dir()
         if not ext_dir:
+            # v1.1 正常永远走不到这里：扩展跟着安装包走。
+            # 走到这儿只有一种可能——data 目录被删了或被安全软件清了。
             raise RuntimeError(
-                "未找到 Steam GIF Uploader 扩展（Chrome/Edge 的 "
-                f"{STEAM_GIF_EXTENSION_ID}）。\n"
-                "创意工坊上传需要这个扩展的聊天上传器；请先在浏览器里安装插件，"
-                "或用环境变量 STEAM_GIF_EXTENSION_DIR 指定插件目录。")
+                "找不到内置的上传组件（data/resource/extension/steam-gif-uploader）。\n"
+                "正常情况下安装包自带这份组件，不需要你在浏览器里装任何插件。"
+                "出现这个提示，多半是安装目录里的 data 文件夹被删掉或被安全软件清理了——"
+                "重新安装一次本程序即可恢复。\n"
+                f"扩展 ID：{STEAM_GIF_EXTENSION_ID}\n"
+                f"（如果你确实想手动装：{STEAM_GIF_EXTENSION_STORE}）")
 
         self.log_sig.emit("创意工坊：改用 Steam 聊天上传器（插件同款路线）")
         self.log_sig.emit(f"加载扩展：{ext_dir}")

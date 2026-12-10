@@ -15,6 +15,7 @@ from neko.common.paths import app_root_dir
 from neko.common.paths import update_download_dir
 from neko.updater.download import file_md5
 from neko.updater.download import file_sha256
+from neko.version import APP_VERSION
 
 
 
@@ -39,7 +40,7 @@ class UpdateCheckWorker(QThread):
             sep = "&" if "?" in self.url else "?"
             req = urllib.request.Request(
                 f"{self.url}{sep}_t={int(time.time() * 1000)}",
-                headers={"User-Agent": "SteamNeko/1.0"})
+                headers={"User-Agent": "SteamNeko/" + APP_VERSION})
             with urllib.request.urlopen(req, timeout=8) as resp:
                 raw = resp.read(256 * 1024)
             data = json.loads(raw.decode("utf-8", "replace"))
@@ -89,7 +90,7 @@ class UpdateDownloadWorker(QThread):
         """
         import urllib.request
         tmp = dest + ".part"
-        req = urllib.request.Request(url, headers={"User-Agent": "SteamNeko/1.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": "SteamNeko/" + APP_VERSION})
         with urllib.request.urlopen(req, timeout=self.timeout) as resp, \
                 open(tmp, "wb") as f:
             length = int(resp.headers.get("Content-Length") or 0)

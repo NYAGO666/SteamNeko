@@ -80,10 +80,11 @@ app → ui (theme) → jobs → services → updater / media (geometry → image
 | 改自检跑哪些站点 | `app/diagnostics.py` 的 `NET_TARGETS` |
 | 改取消语义 | `common/cancel.py` |
 | 改素材链接识别、网易云/QQ 封面解析 | `services/fetch/urls.py`、`music.py` |
-| 改创意工坊上传流程 | `services/workshop/workshop_chat.py` |
-| 改艺术作品上传流程 | `services/workshop/artwork.py` |
-| 改指南发布流程 | `services/workshop/guide.py` |
-| 改浏览器/驱动/扩展加载 | `services/workshop/driver.py` |
+| 改创意工坊上传流程 | `services/workshop/uploaders.py` 的 `_run_workshop_chat()` |
+| 改艺术作品上传流程 | `services/workshop/uploaders.py` 的 `run()` 非 workshop 分支 |
+| 改指南发布流程 | `services/workshop/uploaders.py` 的 `GuideUploadWorker` |
+| 改浏览器/驱动加载 | `services/workshop/uploaders.py` 的 `_new_driver()` / `_find_local_driver()` |
+| 改内置扩展（GIF Uploader） | `data/resource/extension/steam-gif-uploader/`，查找逻辑在 `_find_chat_extension_dir()` |
 | 改设置窗口 | `ui/dialogs/settings.py` |
 | 改崩溃日志、`--selftest*` | `common/log.py`、`app/diagnostics.py`、`app/main.py` |
 | 改打包 hiddenimports / datas / excludes | `steamneko.spec` |

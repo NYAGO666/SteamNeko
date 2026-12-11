@@ -128,7 +128,7 @@ class QuintPreviewWidget(QWidget):
         painter.fillRect(self.rect(), QColor(theme_color("panel", "#1b2838")))
 
         if self.src is None:
-            painter.setPen(QColor("#8fa8bd"))
+            painter.setPen(QColor(theme_color("muted", "#8fa8bd")))
             painter.setFont(QFont("Microsoft YaHei UI", 12))
             painter.drawText(self.rect(), Qt.AlignCenter,
                              "把视频 / GIF / 图片拖进来，或点下方按钮选择")

@@ -19,7 +19,7 @@ THEMES = {
         "button_active": "#2a475e", "on_accent": "#ffffff",
     },
     "sakura": {
-        "name": "樱粉猫娘", "window": "#2b1b28", "panel": "#33202f",
+        "name": "樱花粉", "window": "#2b1b28", "panel": "#33202f",
         "input": "#1e1420", "text": "#f7e6f0", "muted": "#d8a7c4",
         "accent": "#ff8ab5", "accent_light": "#ffc2d8", "border": "#7a4763",
         "button": "#3a2436", "button_hover": "#4d2f46",
@@ -67,5 +67,7 @@ THEME_REMAP = {
     "#66a3d2": "accent", "#4fc3f7": "accent", "#8fd0ff": "accent_light",
     "#3d6c8c": "border", "#365264": "border",
     "#243549": "button_hover", "#2a475e": "button_active",
-    "#666": "muted", "#fff": "on_accent",
+    # #fff 一律当正文色，不当 on_accent：on_accent 是「强调色底上的字」，
+    # 部分主题的 on_accent 是深色，直接套到深底按钮上就成了深字深底，糊成一片。
+    "#666": "muted", "#fff": "text",
 }

@@ -31,14 +31,19 @@ class FetchPageMixin:
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 8, 0, 0)
 
+        # 整块链接输入 + 输出目录 + 按钮收进一张卡片里：
+        # 其它页都是「卡片切分」，这一页原来控件直接摊在窗口上，视觉上不统一。
+        card = QGroupBox("链接")
+        cl = QVBoxLayout(card)
+
         tip = QLabel(
             "把链接粘到下面，一行一个，点【获取】自动下载：\n"
             "  · Steam 背景直链（.jpg / .png / .gif / .webm / .mp4 等）；\n"
             "  · steam.design 预览链接 \n"
             "  · 网易云歌曲链接 \n"
             "  · QQ 音乐歌曲链接 \n")
-        tip.setStyleSheet("color:#555; font-size:10pt;")
-        lay.addWidget(tip)
+        tip.setStyleSheet("color:#666; font-size:10pt;")
+        cl.addWidget(tip)
 
         self.fetch_urls = QPlainTextEdit()
         self.fetch_urls.setPlaceholderText(
@@ -48,7 +53,7 @@ class FetchPageMixin:
             "https://music.163.com/song?id=2094856064\n"
             "https://c6.y.qq.com/base/fcgi-bin/u?__=lwPm4q")
         self.fetch_urls.setMinimumHeight(110)
-        lay.addWidget(self.fetch_urls, 1)
+        cl.addWidget(self.fetch_urls, 1)
 
         # 输出目录
         od_row = QHBoxLayout()
@@ -59,7 +64,7 @@ class FetchPageMixin:
         btn_od = QPushButton("选择...")
         btn_od.clicked.connect(self.choose_fetch_outdir)
         od_row.addWidget(btn_od)
-        lay.addLayout(od_row)
+        cl.addLayout(od_row)
 
         # 获取 / 取消
         btn_row = QHBoxLayout()
@@ -75,20 +80,21 @@ class FetchPageMixin:
         self.btn_fetch_cancel.clicked.connect(self.cancel_fetch)
         btn_row.addWidget(self.btn_fetch_cancel)
         btn_row.addStretch(1)
-        lay.addLayout(btn_row)
+        cl.addLayout(btn_row)
 
         self.fetch_progress = QProgressBar()
         self.fetch_progress.setValue(0)
-        lay.addWidget(self.fetch_progress)
+        cl.addWidget(self.fetch_progress)
         self.fetch_progress_label = QLabel("")
-        lay.addWidget(self.fetch_progress_label)
+        cl.addWidget(self.fetch_progress_label)
+        lay.addWidget(card, 3)
 
         log_g = QGroupBox("下载日志")
         log_l = QVBoxLayout(log_g)
         self.fetch_log = QTextEdit()
         self.fetch_log.setReadOnly(True)
         log_l.addWidget(self.fetch_log)
-        lay.addWidget(log_g, 1)
+        lay.addWidget(log_g, 2)
         return page
 
     def _sync_bg_color_button(self):

@@ -354,7 +354,7 @@ class PreviewWidget(QWidget):
         painter.fillRect(self.rect(), QColor(theme_color("panel", "#1b2838")))
 
         if self._pixmap is None or self.src is None:
-            painter.setPen(QColor("#8fa8bd"))
+            painter.setPen(QColor(theme_color("muted", "#8fa8bd")))
             painter.setFont(QFont("Microsoft YaHei UI", 12))
             painter.drawText(self.rect(), Qt.AlignCenter,
                              "把背景图/视频拖进来，或点右侧按钮选择")

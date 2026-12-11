@@ -18,6 +18,30 @@ Steam 工具箱：把 Steam 个人资料背景做成可上传的素材。
 
 ---
 
+## v4.0 — 界面重构：圆角 + 毛玻璃 + 更新后自动重启（对外 1.3）
+
+- 全局样式改成半透明叠层的毛玻璃：卡片填充 = text 色的 3%~7% 纵向渐变，1px 10% 透明度描边，
+  卡片圆角 14px / 控件 10px。**没有**用 DWM 的背景模糊：那要靠系统合成器，
+  出问题就是整窗全黑，而叠层方案在任何主题、任何机器上表现一致。
+- 主题表保持六个，默认回到「经典 Steam」；「樱粉猫娘」更名为「樱花粉」。
+  玻璃层是按当前主题的 text 色算透明度的，所以换到任何主题都自动成立，不绑某个配色。
+- 分组标题做成压在上边框的圆角药丸；卡片里再套的卡片（自定义贴图 / 导出选项 / 手动取景）
+  自动退成普通小字，靠 `QGroupBox QGroupBox::title` 后代选择器区分，页面代码不用标注。
+- 顶栏五个导航按钮改胶囊样式（走 `QPushButton[role="tab"]`，颜色跟主题走，不再硬编码）；
+  右上角齿轮换成 app.png 裁成的圆形头像（QSS 的 border-radius 裁不到 setIcon，圆形要自己画）。
+- 约 70 处 `setStyleSheet` 的局部样式不逐个手改：`theme.apply.restyle_widget` 统一把
+  2~6px 圆角放大到 8~12px，以后再调整只改 `RADIUS_REMAP` 一处。
+- 修正 `#fff` 的语义映射：原来映射到 `on_accent`，深色主题下变成深字配深底（上传页三个
+  大按钮直接糊掉），改为映射到 `text`。
+- 新增 `ui/widgets/dropzone.py`：Qt 的 dashed 边框不跟随 border-radius，圆角虚线只能自绘。
+- 间距复核：新样式整体比原来高约 90px，1076×780 下右栏会被压成一条缝（下拉框只剩 15px 高、
+  文字上下截断）。收紧卡片 margin/padding，并给 QTextEdit 设 `min-height:96px` 兜住日志区。
+- 同版合并了「更新后不自动重启」的修复：PyInstaller onefile 靠 `_PYI_APPLICATION_HOME_DIR` /
+  `_PYI_ARCHIVE_FILE` / `_PYI_PARENT_PROCESS_LEVEL` 让子进程复用已解包目录。更新器 bat 由旧进程
+  Popen 拉起，cmd 继承了这些变量，新 exe 于是跳过解包、去找已被删掉的 `_MEIxxxxx\python313.dll`。
+  修法：`updater/script.py` 新增 `clean_launch_env()` 剔除 `_PYI_*` / `_MEIPASS*`，两处 Popen 传
+  `env=`；bat 内 `start` 前补 `set ""` 双保险。**1.2 → 1.3 这一次仍会弹一次框**，因为跑的是旧代码。
+
 ## v3.8 — 自动更新：安装包走静默安装，不再顶替 exe（对外 1.1）
 
 1.1 发出去当天，作者自己的 1.0 点了「立即更新」，进度条走到 99%，窗口关了，然后什么都没有——

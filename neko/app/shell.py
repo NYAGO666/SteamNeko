@@ -6,6 +6,7 @@
 import os
 import sys
 
+from PySide6.QtCore import QSize
 from PySide6.QtCore import QTimer
 from PySide6.QtCore import QUrl
 from PySide6.QtCore import Qt
@@ -16,6 +17,9 @@ from PySide6.QtGui import QDropEvent
 from PySide6.QtGui import QFont
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtGui import QIcon
+from PySide6.QtGui import QPainter
+from PySide6.QtGui import QPainterPath
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import QHBoxLayout
 from PySide6.QtWidgets import QLabel
@@ -275,11 +279,8 @@ class ShellMixin:
         top.addLayout(title_box, 1)
 
         # 五个功能按钮常驻，当前所在页高亮。上传永远排最后一个。
-        tab_style = (
-            "QPushButton { padding:10px 12px; font-weight:bold; background:#1b2838; "
-            "color:#8fa8bf; border:1px solid #3d6c8c; border-radius:4px; }"
-            "QPushButton:hover { background:#243549; }"
-            "QPushButton:checked { background:#2a475e; color:#fff; border:1px solid #66a3d2; }")
+        # 样式不写在这里：交给全局 QSS 的 QPushButton[role="tab"]，
+        # 这样切换主题时导航条跟着主题走，不用把颜色硬编码第二遍。
         self.btn_crop_tab = QPushButton("背景切割")
         self.btn_gif_tab = QPushButton("压缩/转换 GIF")
         self.btn_quint_tab = QPushButton("切割五等分")
@@ -288,12 +289,8 @@ class ShellMixin:
         for b in (self.btn_crop_tab, self.btn_gif_tab, self.btn_quint_tab,
                   self.btn_fetch_tab, self.btn_upload_tab):
             b.setCheckable(True)
-            b.setStyleSheet(tab_style)
-        self.btn_crop_tab.setFixedWidth(110)
-        self.btn_gif_tab.setFixedWidth(130)
-        self.btn_quint_tab.setFixedWidth(110)
-        self.btn_fetch_tab.setFixedWidth(130)
-        self.btn_upload_tab.setFixedWidth(80)
+            b.setProperty("role", "tab")
+            b.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_crop_tab.setChecked(True)
         self.btn_crop_tab.clicked.connect(lambda: self.switch_mode(0))
         self.btn_gif_tab.clicked.connect(lambda: self.switch_mode(1))
@@ -309,15 +306,21 @@ class ShellMixin:
         tab_box.addWidget(self.btn_upload_tab)
         top.addLayout(tab_box)
 
-        # 齿轮固定在最右侧，与模块切换按钮分开，不打断五个模块的排列
-        self.btn_settings = QPushButton("⚙")
+        # 右上角头像：与五个模块分开，不打断它们的排列。
+        # 换成 app.png 裁成的正圆，比一个齿轮字符更像「个人面板」；
+        # 缺图时退回齿轮字符，不至于出现一个空白圆。
+        self.btn_settings = QPushButton()
         self.btn_settings.setFixedSize(40, 40)
+        self.btn_settings.setProperty("role", "avatar")
         self.btn_settings.setToolTip("设置（主题 / 关于 / 检查更新）")
         self.btn_settings.setCursor(QCursor(Qt.PointingHandCursor))
-        self.btn_settings.setStyleSheet(
-            "QPushButton { font-size:18pt; background:#1b2838; color:#8fa8bf; "
-            "border:1px solid #3d6c8c; border-radius:20px; }"
-            "QPushButton:hover { background:#2a475e; color:#fff; }")
+        _avatar = self._avatar_icon(38)
+        if _avatar is not None:
+            self.btn_settings.setIcon(_avatar)
+            self.btn_settings.setIconSize(QSize(38, 38))
+        else:
+            self.btn_settings.setText("⚙")
+            self.btn_settings.setStyleSheet("QPushButton { font-size:16pt; }")
         self.btn_settings.clicked.connect(self.open_settings)
         top.addWidget(self.btn_settings, 0, Qt.AlignRight)
         root.addLayout(top)
@@ -334,6 +337,27 @@ class ShellMixin:
         default_out = default_output_dir()
         for edit in (self.out_dir, self.gif_out, self.quint_out, self.fetch_out):
             edit.setText(default_out)
+
+    def _avatar_icon(self, side=38):
+        """把 app.png 裁成正圆当头像用。
+
+        QSS 的 border-radius 只裁控件自己的背景，裁不到 setIcon 画上去的位图，
+        所以圆在这里直接做：缩放到覆盖 → 用椭圆路径剪裁 → 居中裁掉多余的部分。
+        """
+        pm = QPixmap(resource_path(os.path.join("data", "resource", "app.png")))
+        if pm.isNull():
+            return None
+        pm = pm.scaled(side, side, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+        canvas = QPixmap(side, side)
+        canvas.fill(Qt.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        circle = QPainterPath()
+        circle.addEllipse(0, 0, side, side)
+        painter.setClipPath(circle)
+        painter.drawPixmap((side - pm.width()) // 2, (side - pm.height()) // 2, pm)
+        painter.end()
+        return QIcon(canvas)
 
     def open_settings(self):
         if self.settings_dialog is None:

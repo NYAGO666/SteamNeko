@@ -15,6 +15,8 @@ from PySide6.QtWidgets import QPushButton
 from PySide6.QtWidgets import QSpinBox
 from PySide6.QtWidgets import QTextEdit
 from PySide6.QtWidgets import QVBoxLayout
+
+from neko.ui.widgets.dropzone import DropZone
 from PySide6.QtWidgets import QWidget
 
 from neko.common.format import human_size
@@ -38,16 +40,17 @@ class GifPageMixin:
         left = QGroupBox("GIF 压缩 / 转换")
         ll = QVBoxLayout(left)
 
-        self.gif_drop = QLabel(
+        self.gif_drop = DropZone(
             "把 GIF 或视频拖进来，或点下方按钮选择\n\n"
             "GIF → 压缩体积    ·    MP4 / WEBM / MKV / MOV → 转成 GIF\n"
             "输出尺寸与输入完全一致，不缩放")
         self.gif_drop.setAlignment(Qt.AlignCenter)
         self.gif_drop.setWordWrap(True)
         self.gif_drop.setMinimumHeight(180)
+        # 边框由 DropZone 自己画（Qt 的虚线不跟随圆角），这里只留字号和内边距
         self.gif_drop.setStyleSheet(
-            "QLabel { background:#1b2838; color:#a9c4dc; border:2px dashed #3d6c8c; "
-            "border-radius:6px; font-size:11pt; padding:20px; }")
+            "QLabel { background:transparent; color:#a9c4dc; "
+            "font-size:11pt; padding:22px; }")
         ll.addWidget(self.gif_drop)
 
         self.btn_gif_open = QPushButton("选择 GIF / 视频文件...")

@@ -16,6 +16,7 @@ from PySide6.QtGui import QPainterPath
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import QDialog
+from PySide6.QtWidgets import QFrame
 from PySide6.QtWidgets import QGridLayout
 from PySide6.QtWidgets import QHBoxLayout
 from PySide6.QtWidgets import QLabel
@@ -69,17 +70,24 @@ class SettingsDialog(QDialog):
 
     def _build_ui(self):
         root = QHBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
+        # 留出外边距，让左侧导航成为一块独立的圆角面板，而不是贴在窗口边上
+        root.setContentsMargins(14, 14, 14, 14)
+        root.setSpacing(14)
 
+        nav_panel = QFrame()
+        nav_panel.setObjectName("navPanel")
+        nav_panel.setFixedWidth(160)
+        nav_lay = QVBoxLayout(nav_panel)
+        nav_lay.setContentsMargins(8, 8, 8, 8)
         self.nav = QListWidget()
-        self.nav.setFixedWidth(148)
+        self.nav.setObjectName("navList")
         self.nav.addItems(["主题", "关于", "检查更新"])
         self.nav.currentRowChanged.connect(self._select_page)
-        root.addWidget(self.nav)
+        nav_lay.addWidget(self.nav)
+        root.addWidget(nav_panel)
 
         right = QVBoxLayout()
-        right.setContentsMargins(18, 14, 18, 14)
+        right.setContentsMargins(4, 2, 4, 2)
         self.pages = QStackedWidget()
         self.pages.addWidget(self._build_theme_page())
         self.pages.addWidget(self._build_about_page())
@@ -146,7 +154,7 @@ class SettingsDialog(QDialog):
                     color:{fg}; border:{3 if active else 1}px solid {border};
                     border-radius:6px; font-weight:bold; font-size:10pt;
                 }}""")
-            card.setText(f"✓  {t['name']}" if active else t["name"])
+            card.setText(f"●  {t['name']}" if active else t["name"])
 
     def _choose_theme(self, key):
         app = QApplication.instance()

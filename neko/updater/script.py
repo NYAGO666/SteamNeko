@@ -7,6 +7,26 @@ import os
 import subprocess
 import sys
 
+# PyInstaller 单文件模式会给进程塞一组「运行时坐标」，让子进程复用父进程的解包目录：
+#   _PYI_APPLICATION_HOME_DIR = %TEMP%\_MEIxxxxxx
+#   _PYI_ARCHIVE_FILE         = 当前 exe 路径
+#   _PYI_PARENT_PROCESS_LEVEL
+# 更新器 bat 由旧进程拉起，cmd 会继承它们，`start` 出来的新 exe 于是跳过解包，
+# 直接去旧实例的 _MEI 目录找 python313.dll。而旧进程一退出，那个目录就被删了——
+# 用户看到的正是「Failed to load Python DLL ... 找不到指定的模块」，更新完不重启。
+# 手动双击不会出事，因为资源管理器传下来的环境里没有这些变量。
+_PYI_ENV_NAMES = ("_MEIPASS", "_MEIPASS2")
+
+
+def clean_launch_env():
+    """给更新器用的环境变量副本：摘掉 PyInstaller 注入的运行时坐标。"""
+    env = dict(os.environ)
+    for key in list(env):
+        upper = key.upper()
+        if upper.startswith("_PYI_") or upper in _PYI_ENV_NAMES:
+            env.pop(key, None)
+    return env
+
 
 def write_updater_script(old_exe, new_exe, pid, bat_path, extra_copies=None):
     """写出独立更新器 bat：等主程序退出 → 备份旧 exe → 新 exe 覆盖 → 重启 → 自删。
@@ -58,7 +78,15 @@ def write_updater_script(old_exe, new_exe, pid, bat_path, extra_copies=None):
             f':extra_{i}_done',
         ]
     lines += [
-        # 从旧 exe 所在目录启动，保证 data 外置资源路径正确
+        # 从旧 exe 所在目录启动，保证 data 外置资源路径正确。
+        # 起之前先摘掉 PyInstaller 的运行时坐标（见 clean_launch_env 的说明），
+        # 这里再清一遍是双保险：老版本生成的 bat 已经发出去了，改不了。
+        'set "_PYI_APPLICATION_HOME_DIR="',
+        'set "_PYI_ARCHIVE_FILE="',
+        'set "_PYI_PARENT_PROCESS_LEVEL="',
+        'set "_PYI_SPLASH_IPC="',
+        'set "_MEIPASS"=',
+        'set "_MEIPASS2"=',
         'start "" "%OLD_EXE%"',
         'del "%OLD_EXE%.bak" >nul 2>&1',
         "goto cleanup_new",
@@ -96,7 +124,7 @@ def launch_updater(old_exe, new_exe, extra_copies=None):
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = 0  # SW_HIDE
         subprocess.Popen(["cmd", "/c", bat], creationflags=creation,
-                         startupinfo=startup,
+                         startupinfo=startup, env=clean_launch_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
         return bat
@@ -177,6 +205,15 @@ def write_installer_script(setup_exe, install_dir, pid, bat_path,
         '/CLOSEAPPLICATIONS /DIR="%TARGET%" /LOG="' + install_log + '"',
         'echo [%DATE% %TIME%] setup exit=%ERRORLEVEL% >> "%LOG%"',
         ":reopen",
+        # 起之前先摘掉 PyInstaller 的运行时坐标，否则新 exe 会去旧实例已删除的
+        # _MEI 目录找 python313.dll，弹「Failed to load Python DLL」而不启动。
+        # 见 clean_launch_env 的说明；这里清一遍是双保险。
+        'set "_PYI_APPLICATION_HOME_DIR="',
+        'set "_PYI_ARCHIVE_FILE="',
+        'set "_PYI_PARENT_PROCESS_LEVEL="',
+        'set "_PYI_SPLASH_IPC="',
+        'set "_MEIPASS"=',
+        'set "_MEIPASS2"=',
         # 装没装成都要把程序开回来：开回来是旧版至少还能用，
         # 比「点完更新窗口就消失、桌面什么都没有」强得多。
         'if exist "%TARGET%\\SteamNeko.exe" start "" "%TARGET%\\SteamNeko.exe"',
@@ -213,7 +250,7 @@ def launch_installer(setup_exe, install_dir, pid=None):
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = 0  # SW_HIDE
         subprocess.Popen(["cmd", "/c", bat], creationflags=creation,
-                         startupinfo=startup,
+                         startupinfo=startup, env=clean_launch_env(),
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL)
         return bat

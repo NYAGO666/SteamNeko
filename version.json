@@ -1,12 +1,12 @@
 {
-  "version": "1.1",
-  "date": "2026-12-10",
-  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.1/SteamNeko-1.1-setup.exe",
-  "sha256": "c8b4c6ad9250a4de210d207da84daacc465b17ba6a1ca3f44995a8bdf7ac5af2",
-  "size": 104062336,
+  "version": "1.2",
+  "date": "2026-12-11",
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.2/SteamNeko-1.2-setup.exe",
+  "sha256": "c10441766a07b0708a61ef842f9cdc857be2da0b10680298ab3bb4baf07922a3",
+  "size": 104069618,
   "kind": "inno",
   "changelog": [
-    "修复了自动更新下载完成后窗口关闭、程序没有重新打开的问题"
+    "修复了上传创意工坊出现报错"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

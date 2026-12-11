@@ -148,6 +148,162 @@ class UploadWorker(QThread):
                 return False
             _time.sleep(0.05)
 
+    # ------------------------------------------------- 点击：别被视口和浮层坑 ----
+    @staticmethod
+    def _enlarge_window(driver, force=False):
+        """把浏览器放到最大。
+
+        Steam Chat 的上传面板贴在页面底部，窗口一矮，面板底部的按钮就会
+        落在视口外；Selenium 算出的点击点是元素中心，中心越出视口就会抛
+        ElementClickInterceptedException（"not clickable at point (x, y)"）。
+        实测同一份代码有人能传、有人不能，差的只是窗口高度和系统缩放，
+        跟浏览器版本无关。"""
+        try:
+            if force:
+                driver.set_window_size(1600, 1100)
+            else:
+                driver.maximize_window()
+        except Exception:
+            try:
+                driver.set_window_size(1600, 1100)
+            except Exception:
+                pass
+
+    # 诊断：按钮中心点的位置，以及它到底被谁盖住了
+    _JS_BLOCKER = r"""
+    const el = arguments[0];
+    const r = el.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2);
+    const y = Math.round(r.top + r.height / 2);
+    const vw = window.innerWidth, vh = window.innerHeight;
+    if (r.width === 0 || r.height === 0) return {where: 'invisible'};
+    if (x < 0 || y < 0 || x > vw || y > vh)
+        return {where: 'outside', x: x, y: y, vw: vw, vh: vh,
+                rect: [Math.round(r.left), Math.round(r.top),
+                       Math.round(r.width), Math.round(r.height)]};
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || el.contains(hit) || hit.contains(el)) return null;
+    const cs = getComputedStyle(hit);
+    return {where: 'covered', tag: hit.tagName, id: hit.id,
+            cls: String(hit.className || '').slice(0, 80),
+            pos: cs.position, z: cs.zIndex,
+            text: (hit.innerText || '').replace(/\s+/g, ' ').slice(0, 60)};
+    """
+
+    # 让遮挡物临时「点击穿透」：不动它的位置、外观，只交出鼠标命中。
+    # 比直接 display:none 安全得多——Steam 的布局一点都不变。
+    _JS_PIERCE = r"""
+    const el = arguments[0];
+    const r = el.getBoundingClientRect();
+    const x = Math.round(r.left + r.width / 2);
+    const y = Math.round(r.top + r.height / 2);
+    if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return '';
+    const names = [];
+    for (let i = 0; i < 3; i++) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || el.contains(hit) || hit.contains(el)) break;
+        hit.style.setProperty('pointer-events', 'none', 'important');
+        hit.setAttribute('data-sn-pierced', '1');
+        names.push(hit.tagName + (hit.id ? '#' + hit.id : ''));
+    }
+    return names.join(' > ');
+    """
+
+    def _unpierce(self):
+        """把临时交出鼠标命中的元素还回去。点完就恢复，页面留给用户正常操作。"""
+        try:
+            self._driver.execute_script(
+                "document.querySelectorAll('[data-sn-pierced]').forEach(function(e){"
+                "e.style.removeProperty('pointer-events');"
+                "e.removeAttribute('data-sn-pierced');});")
+        except Exception:
+            pass
+
+    def _click_trusted(self, el, label="按钮"):
+        """点扩展里的按钮，必须是浏览器认可的真实点击（isTrusted=true）。
+
+        扩展的代码检查 event.isTrusted，所以 JS 的 arguments[0].click()
+        不能用。但原生 click() 又很脆：只保证元素"部分可见"就开始点中心点，
+        窗口矮一点、系统缩放 125% 就会报 element not clickable。
+        这里按「滚到正中 → 放窗口 → 真实鼠标事件」逐级退让，
+        每一级都把原因写进日志，用户报错时能直接看出是被谁挡的。
+        """
+        from selenium.common.exceptions import (
+            ElementClickInterceptedException, ElementNotInteractableException,
+            StaleElementReferenceException, WebDriverException)
+
+        last = None
+        for attempt in range(1, 4):
+            self._check()
+            try:
+                # 滚到视口正中间：Selenium 默认的滚动只保证有一点点可见，
+                # 按钮中心照样可能被底部那条固定栏压住
+                self._driver.execute_script(
+                    "arguments[0].scrollIntoView({block:'center', inline:'center'});", el)
+            except WebDriverException:
+                pass
+            try:
+                el.click()
+                self._unpierce()
+                return
+            except (ElementClickInterceptedException, ElementNotInteractableException,
+                    StaleElementReferenceException) as e:
+                last = e
+                first = str(e).splitlines()[0][:160] if str(e) else e.__class__.__name__
+                self.log_sig.emit(f"点击{label}第 {attempt} 次没成功：{first}")
+
+            try:
+                info = self._driver.execute_script(self._JS_BLOCKER, el)
+            except WebDriverException:
+                info = None
+            if not info:
+                continue   # 已经看不出遮挡了，直接再试一次
+
+            if info.get("where") == "outside":
+                self.log_sig.emit(
+                    f"{label}的中心点在视口外（{info.get('x')},{info.get('y')} / "
+                    f"窗口 {info.get('vw')}x{info.get('vh')}），把窗口放大重试。")
+                self._enlarge_window(self._driver, force=True)
+            elif info.get("where") == "invisible":
+                self.log_sig.emit(f"{label}尺寸为 0，可能被折叠或还没渲染完，稍等重试。")
+            else:
+                self.log_sig.emit(
+                    f"{label}被挡住了：{info.get('tag')}#{info.get('id')}"
+                    f".{info.get('cls')} position={info.get('pos')} "
+                    f"z={info.get('z')} 文字“{info.get('text')}”")
+                # 首选：让遮挡物临时交出鼠标命中，按钮立刻就能点到。
+                # 不隐藏、不挪位置，Steam 的布局一点不变。
+                pierced = ""
+                try:
+                    pierced = self._driver.execute_script(self._JS_PIERCE, el) or ""
+                except WebDriverException:
+                    pierced = ""
+                if pierced:
+                    self.log_sig.emit(f"已让 {pierced} 临时穿透点击，再试一次。")
+                    import time as _t2
+                    _t2.sleep(0.15)
+                    continue
+                # 再退一步：真实鼠标事件。isTrusted 依然是 true，扩展不会拒绝
+                try:
+                    from selenium.webdriver.common.action_chains import ActionChains
+                    ActionChains(self._driver).move_to_element(el).click().perform()
+                    self._unpierce()
+                    self.log_sig.emit(f"已用鼠标事件点到{label}。")
+                    return
+                except Exception as e2:
+                    last = e2
+                    self.log_sig.emit(
+                        f"鼠标事件也没成功：{str(e2).splitlines()[0][:120]}")
+            import time as _t
+            _t.sleep(0.4)
+
+        reason = str(last).splitlines()[0] if last and str(last) else "未知原因"
+        raise RuntimeError(
+            f"点不到{label}：{reason}\n"
+            "多半是浏览器窗口太小，上传面板被页面底部挡住了。"
+            "可以关掉这次上传，把浏览器窗口拉大（或按 F11 全屏）后重新点上传；"
+            "如果每次都这样，请把运行日志发给我。")
+
     def _force_workshop_fields(self):
         """在页面 MAIN world 强写创意工坊隐藏字段；字段不存在则自动创建。
         复刻国外插件 content.js 的 applyWorkshopFieldsDirect。
@@ -556,6 +712,9 @@ class UploadWorker(QThread):
         self._driver = self._new_driver(ext_dir)
         d = self._driver
         d.get(CHAT_WORKSHOP_URL)
+        # 打开就把窗口放到最大：Steam Chat 的上传面板贴在页面底部，窗口一矮，
+        # 面板里的按钮就落在视口外，后面点它必报 element not clickable。
+        self._enlarge_window(d)
 
         # 1) 等聊天页注入上传器。未登录时 Steam 会先跳登录页，
         #    用户手动登录后回到聊天页，扩展脚本才会运行。
@@ -597,9 +756,11 @@ class UploadWorker(QThread):
 
         # 5) 点扩展自己的上传按钮。必须是 WebDriver 的真实点击：
         #    扩展代码检查 event.isTrusted，JS 的 .click() 会被拒绝。
+        #    用 _click_trusted：窗口矮 / 被底部栏压住时会自动放大、重试，
+        #    不再直接抛 element not clickable 给用户看。
         self.log_sig.emit("开始上传到创意工坊展柜（Steam Cloud + 发布）...")
         self.progress_sig.emit(60, "正在上传")
-        upload_btn.click()
+        self._click_trusted(upload_btn, "上传按钮")
 
         # 6) 等成功面板 #success 出现；期间把每行 done 状态折算成进度，
         #    并在扩展弹出 recovery 面板时立刻把错误文本报出来。

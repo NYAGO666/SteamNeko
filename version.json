@@ -1,13 +1,12 @@
 {
-  "version": "1.3",
+  "version": "1.4",
   "date": "2026-12-12",
-  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.3/SteamNeko-1.3-setup.exe",
-  "sha256": "2f222706f4fd52dc4b9390138b1ea6f10324bea4babab70f5658a7bcd31752e7",
-  "size": 104067006,
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.4/SteamNeko-1.4-setup.exe",
+  "sha256": "85dcc681d9cd1fa62008cd3c0656a5bb095353339dcc2101ddc5c26199315c66",
+  "size": 211016347,
   "kind": "inno",
   "changelog": [
-    "修复了更新了软件不会自动重启",
-    "修复了浅色背景下【上传】内的字体看不清"
+    "新增作图坊、智能抠图和魔术棒选区，并优化 GIF 压缩与帧率设置。"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

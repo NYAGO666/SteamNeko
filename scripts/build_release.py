@@ -36,6 +36,7 @@ REQUIRED = [
     ("ffmpeg", os.path.join("data", "bin", "ffmpeg.exe")),
     ("icon", os.path.join("data", "resource", "app.png")),
     ("templates", os.path.join("data", "template", "text template.json")),
+    ("template_lib", os.path.join("data", "template", "Neko_tpl")),
 ]
 
 
@@ -77,7 +78,10 @@ def main():
     bad = []
     for label, rel in REQUIRED:
         p = os.path.join(OUT, rel)
-        if os.path.isfile(p):
+        if os.path.isdir(p):
+            count = sum(1 for _, _, fs in os.walk(p) for f in fs)
+            print("  OK      %-10s %-42s %d 个文件" % (label, rel, count))
+        elif os.path.isfile(p):
             print("  OK      %-10s %-42s %s" % (label, rel, human(os.path.getsize(p))))
         else:
             bad.append(label)

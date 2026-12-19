@@ -108,3 +108,21 @@ def build_gif_args(path, output, fps, colors):
           f"[a]palettegen=max_colors={colors}:stats_mode=diff[p];"
           f"[b][p]paletteuse=dither=sierra2_4a")
     return ["-i", path, "-vf", vf, "-an", "-y", output]
+
+
+def extreme_gif_filters(fps, *, preserve_alpha):
+    """保持画布和选定帧率。固定色表不支持透明，仅用于普通视频。"""
+    head = f"fps={fps}," if fps > 0 else ""
+    if not preserve_alpha:
+        yield "固定色表", head + "format=bgr8"
+    for colors in (128, 64):
+        yield f"{colors} 色无抖动", (
+            f"{head}split[a][b];"
+            f"[a]palettegen=max_colors={colors}:stats_mode=full[p];"
+            "[b][p]paletteuse=dither=none:diff_mode=rectangle"
+        )
+
+
+def build_extreme_gif_args(path, output, filters):
+    return ["-i", path, "-vf", filters, "-gifflags", "+offsetting+transdiff",
+            "-an", "-y", output]

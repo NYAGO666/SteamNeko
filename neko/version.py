@@ -6,14 +6,14 @@
 import re
 
 
-APP_TITLE = "SteamNeko  v1.3"
+APP_TITLE = "SteamNeko  v2.0"
 
 
 
 # ---------------------------------------------------------------- 更新配置 ----
 # 对外发布版本（设置页与检查更新显示）。Gitee 上的 version.json 里 version 字段
 # 比它大就提醒用户更新。发版时只改这里一个数字即可。
-APP_VERSION = "1.3"
+APP_VERSION = "2.0"
 
 
 

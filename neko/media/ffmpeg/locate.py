@@ -17,8 +17,7 @@ def ffmpeg_path():
     查找顺序：
       1. 外置 <程序根目录>/data/bin/ffmpeg.exe —— 正式发布走这个，约 100MB 不进 exe，
          自动更新只换主程序 exe、ffmpeg 留在原地，省流量。
-      2. 旧版内嵌 bin/ —— 兼容还没升级的旧安装包（PyInstaller 的 _MEIPASS、
-         Nuitka 的解包目录，由 common.runtime.find_bundled 统一寻址）。
+      2. 旧版内嵌 bin/ —— 兼容还没升级的旧安装包（PyInstaller 的解包目录，由 common.runtime.find_bundled 统一寻址）。
       3. imageio-ffmpeg —— 开发态直接跑源码时用。
       4. 系统 PATH 里的 ffmpeg —— 最后兜底。
     """

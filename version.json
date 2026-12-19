@@ -1,12 +1,13 @@
 {
-  "version": "1.4",
-  "date": "2026-12-12",
-  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v1.4/SteamNeko-1.4-setup.exe",
-  "sha256": "85dcc681d9cd1fa62008cd3c0656a5bb095353339dcc2101ddc5c26199315c66",
-  "size": 211016347,
+  "version": "2.0",
+  "date": "2026-12-20",
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v2.0/SteamNeko-2.0-setup.exe",
+  "sha256": "c765c428eae79a6f66453c50b6f1de4897f90653fa978f19c3c3eaad08f69093",
+  "size": 211271411,
   "kind": "inno",
   "changelog": [
-    "新增作图坊、智能抠图和魔术棒选区，并优化 GIF 压缩与帧率设置。"
+    "网站上线：steamneko.top",
+    "增加作图坊"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

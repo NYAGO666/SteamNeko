@@ -112,6 +112,7 @@ def build_global_qss(t):
     """
     c = {
         "window": t["window"],
+        "disabled_gray": "#686e77" if t["window"] == "#f0f3f7" else "#a3a8af",
         "panel": t["panel"],
         "input": t["input"],
         "text": t["text"],
@@ -240,6 +241,18 @@ QTextEdit { min-height: 96px; }
 QListWidget::item { padding: 4px 6px; border-radius: 8px; }
 QListWidget::item:selected { background: %(acc_soft)s; color: %(text)s; }
 QCheckBox { color: %(text)s; spacing: 8px; background: transparent; }
+QCheckBox#gifExtreme { font-weight: bold; spacing: 9px; padding: 3px 0; }
+QCheckBox[outlined="true"]::indicator {
+    width: 17px; height: 17px; border-radius: 5px;
+    border: 2px solid %(text)s; background: %(input)s;
+}
+QCheckBox[outlined="true"]::indicator:hover { border-color: %(acc)s; }
+QCheckBox[outlined="true"]::indicator:checked { background: %(acc)s; border-color: %(acc)s; }
+QLabel#gifColorsLabel:disabled { color: %(disabled_gray)s; }
+QSpinBox#gifColors:disabled {
+    color: %(disabled_gray)s; background: rgba(128,128,128,0.22);
+    border: 1px solid rgba(128,128,128,0.42);
+}
 
 QSlider::groove:horizontal { height: 5px; border-radius: 3px; background: %(veil)s; }
 QSlider::sub-page:horizontal { height: 5px; border-radius: 3px; background: %(acc_mid)s; }

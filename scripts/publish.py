@@ -1,10 +1,9 @@
 """一条命令发版：改版本号 → 打包 → 打安装包 → 生成清单 → 上传 Release。
 
 用法：
-    python scripts/publish.py 1.1 --notes "修复 GIF 首帧颜色偏移"
-    python scripts/publish.py 1.1 --no-build      # 复用 dist 里现成的产物
-    python scripts/publish.py 1.1 --dry-run       # 只生成清单，不上传
-    python scripts/publish.py 1.1 --packer nuitka # 走 Nuitka 加固路线
+    python scripts/publish.py 1.4 --notes "修复 GIF 首帧颜色偏移"
+    python scripts/publish.py 1.4 --no-build      # 复用 dist 里现成的产物
+    python scripts/publish.py 1.4 --dry-run       # 构建安装包并生成清单，不上传
 
 它做的事（顺序固定，因为后面的步骤依赖前面的产物）：
     1. 把版本号写进 neko/version.py 的 APP_VERSION / APP_TITLE
@@ -91,29 +90,18 @@ def write_version(v):
         print(f"  已更新 neko/version.py → {v}")
 
 
-def build_exe(packer):
-    if packer == "nuitka":
-        print("[2/6] Nuitka 打包（onefile，首次编译较慢）")
-        run([sys.executable, os.path.join(ROOT, "scripts", "build_nuitka.py")])
-        return os.path.join(DIST, "nuitka")
+def build_exe():
     print("[2/6] PyInstaller 打包（--clean，不复用缓存）")
     run([sys.executable, "-m", "PyInstaller", "steamneko.spec",
          "--noconfirm", "--clean", "--distpath", "dist", "--workpath", "build/pyi"])
-    return DIST
 
 
-def exe_dir_of(packer):
-    """主程序所在目录：两种打包器输出位置不同，安装包脚本按这个取值。"""
-    return os.path.join(DIST, "nuitka") if packer == "nuitka" else DIST
-
-
-def build_setup(v, exe_dir):
+def build_setup(v):
     print("[3/6] Inno Setup 打包安装包")
     iscc = find_iscc()
     run([iscc,
          f"/DMyAppVersion={v}",
          f"/DMyAppVersionTuple={version_tuple(v)}",
-         f"/DMyAppExeDir={exe_dir}",
          os.path.join(ROOT, "installer", "steamneko.iss")])
     setup = os.path.join(DIST, f"SteamNeko-{v}-setup.exe")
     if not os.path.isfile(setup):
@@ -170,22 +158,19 @@ def publish(tag, setup, manifest, v, notes):
 
 def main():
     ap = argparse.ArgumentParser(description="SteamNeko 发版")
-    ap.add_argument("version", help="版本号，如 1.1")
+    ap.add_argument("version", help="版本号，如 1.4")
     ap.add_argument("--notes", default="", help="这一版的更新说明（一行）")
     ap.add_argument("--no-build", action="store_true", help="跳过打包，复用 dist 里现成的产物")
-    ap.add_argument("--dry-run", action="store_true", help="只生成清单，不上传")
-    ap.add_argument("--packer", choices=["pyinstaller", "nuitka"], default="pyinstaller",
-                    help="用哪个打包器（默认 pyinstaller，Nuitka 为加固路线）")
+    ap.add_argument("--dry-run", action="store_true", help="构建安装包并生成清单，不上传")
     args = ap.parse_args()
 
     v = args.version.strip().lstrip("vV")
     if not re.fullmatch(r"\d+(\.\d+)*", v):
         sys.exit(f"!! 版本号格式不对：{args.version}")
 
-    print(f"[1/6] 版本号 → {v}（打包器：{args.packer}）")
+    print(f"[1/6] 版本号 → {v}（打包器：PyInstaller）")
     write_version(v)
 
-    exe_dir = exe_dir_of(args.packer)
     if args.no_build:
         print("[2/6] 跳过打包")
         print("[3/6] 跳过安装包")
@@ -193,8 +178,8 @@ def main():
         if not os.path.isfile(setup):
             sys.exit(f"!! --no-build 但安装包不存在：{setup}")
     else:
-        exe_dir = build_exe(args.packer)
-        setup = build_setup(v, exe_dir)
+        build_exe()
+        setup = build_setup(v)
 
     manifest, tag = write_manifest(v, setup, args.notes)
 

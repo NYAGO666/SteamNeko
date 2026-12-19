@@ -40,9 +40,7 @@ def _version_info_path():
     """生成 exe 的版本资源（右键属性 → 详细信息）。
 
     PyInstaller 不设这个参数，exe 的 FileVersion 就是空的：卸载列表、任务管理器、
-    属性页全显示一片空白，和安装包里的 1.0 对不上。Nuitka 那条路用
-    --windows-file-version 传，两边必须一致，所以这里从 neko/version.py
-    同一个来源取值，不另写一份版本号。
+    属性页缺少版本号。这里从 neko/version.py 取值，与安装器的版本号保持一致。
     """
     import re
     with open(os.path.join(SPEC_DIR, "neko", "version.py"),
@@ -53,7 +51,7 @@ def _version_info_path():
     parts = [int(x) for x in ver.split(".")]
     v4 = tuple((parts + [0, 0, 0, 0])[:4])
     ver4 = "%d.%d.%d.%d" % v4
-    out_dir = os.path.join(SPEC_DIR, "build")
+    out_dir = workpath
     os.makedirs(out_dir, exist_ok=True)
     out = os.path.join(out_dir, "version_info.txt")
     with open(out, "w", encoding="utf-8") as f:
@@ -68,14 +66,14 @@ def _version_info_path():
         StringStruct('FileDescription', 'Steam 主页美化工具箱'),
         StringStruct('FileVersion', '%(s)s'),
         StringStruct('InternalName', 'SteamNeko'),
-        StringStruct('OriginalFilename', 'SteamNeko.exe'),
+        StringStruct('OriginalFilename', '%(filename)s'),
         StringStruct('ProductName', 'SteamNeko'),
         StringStruct('ProductVersion', '%(s)s')])
     ]),
     VarFileInfo([VarStruct('Translation', [2052, 1200])])
   ]
 )
-""" % {"v": v4, "s": ver4})
+""" % {"v": v4, "s": ver4, "filename": "SteamNeko-Author.exe" if AUTHOR else "SteamNeko.exe"})
     return out
 
 # Qt 自带简体中文翻译：开发机上有，打到 _MEIPASS 根目录（main.py 按这里找）
@@ -87,9 +85,15 @@ try:
 except Exception:
     datas = []
 
+# Carry the first-party skin with exe-only updates, independently of plugin files.
+datas.append((os.path.join(SPEC_DIR, "data", "resource", "workshop-skin.js"), "data/resource"))
+
 # selenium 的 CDP 客户端（websocket）等是运行期动态导入，静态分析抓不到
 hiddenimports = collect_submodules("selenium.webdriver")
 
+import sys
+AUTHOR = "--author" in sys.argv
+private_modules = ["neko.media.image.border_design", "neko.ui.widgets.artwork_panel", "neko.ui.widgets.author_tools"]
 a = Analysis(
     [ENTRY],
     pathex=[SPEC_DIR],
@@ -98,11 +102,11 @@ a = Analysis(
     hiddenimports=hiddenimports,
     hookspath=[],
     runtime_hooks=[],
-    excludes=[
+    excludes=([] if AUTHOR else private_modules) + [
         # 内置 ffmpeg（见文件头第 1 条）—— 这是本文件存在的主要理由
         "imageio_ffmpeg", "imageio",
         # 分析会误抓但运行时用不到的大件
-        "numpy", "matplotlib", "scipy", "pandas", "pytest",
+        "matplotlib", "scipy", "pandas", "pytest",
         "tkinter", "PyQt5", "PyQt6", "PySide2",
     ],
     noarchive=False,
@@ -117,7 +121,7 @@ exe = EXE(
     a.binaries,
     a.datas,
     [],
-    name="SteamNeko",
+    name="SteamNeko-Author" if AUTHOR else "SteamNeko",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

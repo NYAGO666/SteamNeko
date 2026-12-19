@@ -6,6 +6,7 @@
 from PIL import Image
 from PIL import ImageDraw
 from PIL import ImageFilter
+from PIL import ImageOps
 
 from neko.media.image.gif import quint_apply_steam_suffix
 
@@ -27,6 +28,14 @@ GUIDE_PREVIEW_FRAME_CAP = 60  # 预览最多 60 帧；导出仍按 40ms 满帧�
 GUIDE_SS = 4                  # 圆形遮罩超采样倍数：边缘抗锯齿，缩回后不发毛
 
 
+
+
+def render_plain_guide(image, size, bg):
+    """Center the complete image on the square guide canvas."""
+    fitted = ImageOps.contain(image.convert("RGBA"), (size, size), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", (size, size), bg)
+    canvas.alpha_composite(fitted, ((size - fitted.width) // 2, (size - fitted.height) // 2))
+    return canvas
 
 
 def make_guide_disc(image, size=GUIDE_PREVIEW_SIZE, hole=True,
@@ -308,11 +317,11 @@ def make_cd_play_frames(album, cd_image, seconds=5.0, size=None,
 
 
 
-def save_guide_gif(frames, delays, path, transparent=False):
+def save_guide_gif(frames, delays, path, transparent=False, *, steam_suffix=True):
     """保存为 160×160 无限循环的 GIF；disposal=2 防止旋转帧残影。
 
-    transparent=True 时写出真透明底：统一调色板 + 透明索引 0，
-    末字节强制 0x21（Steam 靠这个识别透明）。不透明时保持原来的 RGB 保存。
+    transparent=True 时写出真透明底：统一调色板 + 透明索引 255，
+    启用 steam_suffix 时附加 Steam 透明标记。不透明时按 RGB 保存。
     """
     if not frames:
         raise ValueError("没有可导出的帧")
@@ -322,22 +331,24 @@ def save_guide_gif(frames, delays, path, transparent=False):
             path, save_all=True, append_images=rgb[1:],
             duration=delays, loop=0, disposal=2, optimize=False)
         return
-    # 真透明：所有帧量化到同一张调色板，透明像素固定落到索引 0。
-    # 关键：缩放/旋转会产生半透明边缘像素（alpha 1~254），若只把 alpha==0 当透明，
-    # 这些半透明边会被当成不透明、量化成近白细圈（透明底上很难看）。
-    # 用 alpha 阈值：低于 TH 的都归透明，边缘干净；TH=128 兼顾平滑与无白边。
+    # Reserve index 255 so transparency cannot erase an opaque palette color.
     alpha_threshold = 128
     pal_img = frames[0].convert("RGB").quantize(colors=255, method=Image.MEDIANCUT)
+    palette = bytes(pal_img.getpalette())
+    palette = (palette + bytes(765))[:765] + palette[:3]
+    pal_img.putpalette(palette)
+    preserve_opaque = list(range(255)) + [0]
     pal_frames = []
     for fr in frames:
         rgba = fr.convert("RGBA")
         q = rgba.convert("RGB").quantize(palette=pal_img, dither=Image.NONE)
+        q = q.point(preserve_opaque)
         a = rgba.getchannel("A")
-        # alpha < 阈值 → 透明索引 0；否则保持不透明
-        q.paste(0, (0, 0, q.width, q.height),
+        q.paste(255, (0, 0, q.width, q.height),
                 a.point(lambda v: 255 if v < alpha_threshold else 0))
         pal_frames.append(q)
     pal_frames[0].save(
         path, save_all=True, append_images=pal_frames[1:],
-        duration=delays, loop=0, disposal=2, transparency=0, optimize=False)
-    quint_apply_steam_suffix(path)
+        duration=delays, loop=0, disposal=2, transparency=255, optimize=False)
+    if steam_suffix:
+        quint_apply_steam_suffix(path)

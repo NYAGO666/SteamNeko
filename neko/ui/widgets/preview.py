@@ -347,6 +347,19 @@ class PreviewWidget(QWidget):
         self._pixmap = pm
         self.update()
 
+    def set_video_frame(self, frame):
+        # Detach the pixmap from the decoder buffer before returning.
+        self._pixmap = QPixmap.fromImage(frame.copy())
+        self.update()
+
+    def _display_pixmap(self, pixmap, width, height):
+        # Scale once to physical pixels, while crop and hit-test geometry stays in DIPs.
+        dpr = self.devicePixelRatioF()
+        result = pixmap.scaled(max(1, round(width*dpr)), max(1, round(height*dpr)),
+                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        result.setDevicePixelRatio(dpr)
+        return result
+
     def paintEvent(self, event):
         super().paintEvent(event)
         painter = QPainter(self)
@@ -378,8 +391,7 @@ class PreviewWidget(QWidget):
             # PySide6 无 drawPixmap(QRect, QPixmap) 重载，用整数坐标
             painter.drawPixmap(0, 0, self._blur.scaled(
                 W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        painter.drawPixmap(ox, oy, self._pixmap.scaled(
-            disp_w, disp_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        painter.drawPixmap(ox, oy, self._display_pixmap(self._pixmap, disp_w, disp_h))
 
         # 贴图图层：画在背景之上、遮罩之下（点挖洞处看得见）
         self._draw_stickers(painter)
@@ -397,7 +409,6 @@ class PreviewWidget(QWidget):
         mask = QPainterPath()
         mask.addRect(QRectF(ox + col_left, oy, col_w, disp_h))
 
-        radius = max(2.0, 5 * sx_scale)
         for key, name, x, y, w, h in calc_specs(sw0, sh0):
             if key == "featured":
                 continue
@@ -405,11 +416,11 @@ class PreviewWidget(QWidget):
             if box is None:
                 continue
             bx, by, bw, bh, _, _ = box
+            # 挖洞用直角矩形：遮罩与洞口都不要圆角
             hole = QPainterPath()
-            hole.addRoundedRect(
+            hole.addRect(
                 QRectF(ox + bx * sx_scale, oy + by * sy_scale,
-                       max(1.0, bw * sx_scale), max(1.0, bh * sy_scale)),
-                radius, radius)
+                       max(1.0, bw * sx_scale), max(1.0, bh * sy_scale)))
             mask = mask.subtracted(hole)
 
         painter.fillPath(mask, QColor(18, 21, 26, 128))
@@ -430,8 +441,7 @@ class PreviewWidget(QWidget):
             if pm is None:
                 continue
             r = self._screen_rect(st)
-            scaled = pm.scaled(int(r.width()), int(r.height()),
-                               Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            scaled = self._display_pixmap(pm, r.width(), r.height())
             rot = getattr(st, "rot", 0.0)
             if rot:
                 # 与静态/动态切割同样的语义：绕框中心顺时针旋转，四角不裁
@@ -520,17 +530,15 @@ class PreviewWidget(QWidget):
         bg_w, bg_h = max(1, int(sw0 * sc)), max(1, int(sh0 * sc))
         bg_x = mx - col_src * sc
         self._place = (bg_x, my, sc, sc)
-        painter.drawPixmap(int(round(bg_x)), int(my), self._pixmap.scaled(
-            bg_w, bg_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+        painter.drawPixmap(int(round(bg_x)), int(my), self._display_pixmap(self._pixmap, bg_w, bg_h))
 
         # 贴图图层：与背景同一套缩放/原点，画在遮罩之下
         self._draw_stickers(painter)
 
-        # 遮罩层：固定 976×1290 圆角矩形，完整画到底，不因背景矮而裁切
+        # 遮罩层：固定 976×1290 矩形（直角，无圆角），完整画到底，不因背景矮而裁切
         # 洞用 crop_box 的原图坐标减去 col_src 换成舞台坐标，与默认视图同一套定位
-        radius = max(1.0, 5 * sc)
         mask = QPainterPath()
-        mask.addRoundedRect(QRectF(mx, my, mw, mh), radius, radius)
+        mask.addRect(QRectF(mx, my, mw, mh))
         for key, name, x, y, w, h in calc_specs(sw0, sh0):
             if key == "featured":
                 continue
@@ -539,9 +547,9 @@ class PreviewWidget(QWidget):
                 continue
             bx, by, bw, bh, _, _ = box
             hole = QPainterPath()
-            hole.addRoundedRect(
+            hole.addRect(
                 QRectF(mx + (bx - col_src) * sc, my + by * sc,
-                       max(1.0, bw * sc), max(1.0, bh * sc)), radius, radius)
+                       max(1.0, bw * sc), max(1.0, bh * sc)))
             mask = mask.subtracted(hole)
         painter.fillPath(mask, QColor(18, 21, 26, 128))
 

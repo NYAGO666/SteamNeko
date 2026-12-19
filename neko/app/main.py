@@ -17,8 +17,7 @@ def _load_qt_chinese(app):
     """加载 Qt 自带简体中文翻译：QColorDialog 的 OK/Cancel 等内置按钮变中文。
 
     开发态从 PySide6 安装目录取；打包态由打包脚本把 qm 放进内置资源根目录，
-    统一用 common.runtime.find_bundled 找（PyInstaller 的 _MEIPASS 与
-    Nuitka 的解包目录语义不同，各自判断会漏一边）。
+    统一用 common.runtime.find_bundled 查找翻译文件。
     加载失败也不影响主程序，保持 Qt 默认英文。
     """
     from PySide6.QtCore import QTranslator
@@ -75,6 +74,10 @@ def _force_dark_scheme(app):
 
 
 def main():
+    # 引导程序已经完成解包，当前进程仍通过 runtime.bundle_dir() 读取资源。
+    # 在 Qt、浏览器或其他子进程启动前清理，避免只覆盖部分打开网页的入口。
+    if runtime.is_packed():
+        runtime.clear_bundle_environment(os.environ)
     _install_crash_handler()   # 崩溃时把堆栈写到 exe 同目录 _crash_log.txt
 
     # 自检分支刻意放在 Qt 之前：--selftest-env 是用来回答"打包后外置资源找不
@@ -96,11 +99,28 @@ def main():
     from neko.app.shell import MainWindow
     from neko.ui.theme.apply import apply_theme, load_theme_pref
 
-    app = QApplication(sys.argv)
+    from neko.app.web_bridge import Bridge,register
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QMessageBox
+    link=next((v for v in sys.argv[1:] if v.startswith("steamneko://")),"")
+    app = QApplication([sys.argv[0]] if link else sys.argv)
+    try:
+        from neko.common.edition import AUTHOR
+        if not AUTHOR:
+            register()
+    except OSError as e:
+        QMessageBox.warning(None,"网站联动注册失败",str(e))
+    if "--register-web" in sys.argv:
+        return
+    bridge=Bridge(app)
+    if not bridge.start(link):
+        return
     _load_qt_chinese(app)      # 内置对话框（颜色选择等）中文化
     app.setStyle("Fusion")
     _force_dark_scheme(app)    # 必须早于建窗口，否则已有控件不会重取调色板
     win = MainWindow()
     win.show()
+    bridge.win=win
+    QTimer.singleShot(0,bridge.process)
     apply_theme(app, load_theme_pref())   # 恢复上次选的主题（默认主题不改动任何样式）
     sys.exit(app.exec())

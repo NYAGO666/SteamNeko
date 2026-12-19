@@ -1,6 +1,6 @@
 ﻿; SteamNeko 安装包脚本（Inno Setup 6）
 ; 编译：ISCC.exe installer\steamneko.iss
-; 产物：dist\SteamNeko-1.0-setup.exe
+; 产物：dist\SteamNeko-2.0-setup.exe
 ;
 ; 三条关键决策：
 ;
@@ -18,23 +18,32 @@
 ;    update.json 首次启动由 updater.manifest 按默认地址自动生成；
 ;    version.example.json 是给开发者看的字段说明，用户不需要。
 
-#define MyAppName "SteamNeko"
+#ifdef AuthorEdition
+  #define MyAppName "SteamNeko 作者版"
+  #define MyAppExeName "SteamNeko-Author.exe"
+  #define PackageName "SteamNeko-Author"
+#else
+  #define MyAppName "SteamNeko"
+  #define MyAppExeName "SteamNeko.exe"
+  #define PackageName "SteamNeko"
+#endif
+#ifndef BinaryDir
+  #define BinaryDir "..\dist"
+#endif
 #ifndef MyAppVersion
-  #define MyAppVersion "1.3"
+  #define MyAppVersion "2.0"
 #endif
 #ifndef MyAppVersionTuple
-  #define MyAppVersionTuple "1.3.0.0"
+  #define MyAppVersionTuple "2.0.0.0"
 #endif
 #define MyAppPublisher "五步猫"
-#define MyAppExeName "SteamNeko.exe"
-; 主程序所在目录：PyInstaller 打出来在 dist\，Nuitka 在 dist\nuitka\。
-; 由 scripts/publish.py 用 /DMyAppExeDir=... 传入，不传就按 PyInstaller 的位置。
-#ifndef MyAppExeDir
-  #define MyAppExeDir "..\dist"
-#endif
 
 [Setup]
+#ifdef AuthorEdition
+AppId={{715F7F20-6684-4DF1-A84B-F290922717B4}
+#else
 AppId={{8E4B2A91-5C7D-4F3E-9A61-2D8F7C5B1E40}
+#endif
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -45,7 +54,7 @@ DisableProgramGroupPage=yes
 DisableDirPage=no
 PrivilegesRequired=lowest
 OutputDir=..\dist
-OutputBaseFilename=SteamNeko-{#MyAppVersion}-setup
+OutputBaseFilename={#PackageName}-{#MyAppVersion}-setup
 SetupIconFile=..\data\resource\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -67,8 +76,11 @@ Name: "chinesesimp"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#MyAppExeDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "settings.json,update.json,version.example.json"
+Source: "{#BinaryDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\data\bin\ffmpeg.exe"; DestDir: "{app}\data\bin"; Flags: ignoreversion
+Source: "..\data\resource\*"; DestDir: "{app}\data\resource"; Flags: ignoreversion recursesubdirs; Excludes: "workshop-skin.js,*.log,*.tmp,*.bak,Thumbs.db"
+Source: "..\data\template\text template.json"; DestDir: "{app}\data\template"; Flags: ignoreversion
+Source: "..\data\template\Neko_tpl\*.neko"; DestDir: "{app}\data\template\Neko_tpl"; Flags: ignoreversion
 ; 许可声明：MIT 主体 + 第三方组件（PySide6 的 LGPL、ffmpeg、Inno 中文语言文件）。
 ; 开源分发时这份清单要随二进制一起到用户手上，不能只放在仓库里。
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion

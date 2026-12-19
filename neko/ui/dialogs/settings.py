@@ -249,6 +249,10 @@ class SettingsDialog(QDialog):
         btn_row = QHBoxLayout()
         self.btn_check = QPushButton("检查更新")
         self.btn_check.setFixedWidth(110)
+        from neko.common.edition import AUTHOR
+        if AUTHOR:
+            self.btn_check.setEnabled(False)
+            self.update_status.setText("作者版独立打包，不接收公开版更新。")
         self.btn_check.clicked.connect(self._check_update)
         btn_row.addWidget(self.btn_check, 0, Qt.AlignLeft)
         self.btn_download = QPushButton("立即更新")

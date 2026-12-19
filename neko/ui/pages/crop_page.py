@@ -10,7 +10,6 @@ from PySide6.QtCore import QUrl
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QAbstractItemView
-from PySide6.QtWidgets import QCheckBox
 from PySide6.QtWidgets import QComboBox
 from PySide6.QtWidgets import QFileDialog
 from PySide6.QtWidgets import QGroupBox
@@ -28,7 +27,12 @@ from PySide6.QtWidgets import QTextEdit
 from PySide6.QtWidgets import QVBoxLayout
 from PySide6.QtWidgets import QWidget
 
+from neko.common.paths import indexed_name
+from neko.common.paths import unique_batch
+from neko.common.paths import unique_path
+from neko.ui.widgets.checkbox import OutlinedCheckBox
 from neko.jobs.crop_job import CropWorker
+from neko.jobs.crop_job import slice_filename
 from neko.media.ffmpeg.probe import extract_frame
 from neko.media.ffmpeg.probe import probe_media
 from neko.media.geometry import calc_specs
@@ -55,7 +59,7 @@ class CropPageMixin:
         self.fmt.addItems(["PNG", "JPG"])
         self.out_dir = QLineEdit()
         self.out_dir.setPlaceholderText("默认：桌面/艺术作品（留空也用它）")
-        self.make_zip = QCheckBox("打包成 ZIP")
+        self.make_zip = OutlinedCheckBox("打包成 ZIP")
         self.make_zip.setChecked(True)
         self.log_box = QTextEdit()
         self.log_box.setReadOnly(True)
@@ -451,11 +455,26 @@ class CropPageMixin:
         self.btn_cancel.setEnabled(True)
         # 勾选状态在切图开始时锁定：切图过程中用户再动复选框不影响本次结果
         zip_enabled = self.make_zip.isChecked()
+        fmt = self.fmt.currentText()
+        # 不覆盖旧导出：ZIP 模式下切片只进临时目录，ZIP 内部保持官方原名；
+        # 非 ZIP 模式整套切片共用同一个序号后缀，避免覆盖上一次的切片。
+        if zip_enabled:
+            self._crop_zip_path = unique_path(
+                os.path.join(outdir, "steam_slices.zip"))
+            slice_suffix = ""
+        else:
+            self._crop_zip_path = ""
+            idx, _ = unique_batch(lambda i: [
+                os.path.join(outdir, slice_filename(
+                    name, fmt, "" if i == 0 else f"_{i}"))
+                for _, name, *_ in specs
+            ])
+            slice_suffix = "" if idx == 0 else f"_{idx}"
         self.log(f"ZIP 打包：{'开启' if zip_enabled else '关闭'}")
         self.worker = CropWorker(self.src_path, self.is_video,
-                                 self.fmt.currentText(), outdir, specs, self.duration,
+                                 fmt, outdir, specs, self.duration,
                                  stickers=self.stickers, base_w=self.src.width,
-                                 zip_only=zip_enabled)
+                                 zip_only=zip_enabled, name_suffix=slice_suffix)
         self.worker.log_sig.connect(self.log)
         self.worker.progress_sig.connect(self.on_crop_progress)
         self.worker.done_sig.connect(
@@ -476,7 +495,8 @@ class CropPageMixin:
         zip_ok = False
         if zip_enabled:
             if results:
-                zpath = os.path.join(outdir, "steam_slices.zip")
+                zpath = self._crop_zip_path or unique_path(
+                    os.path.join(outdir, "steam_slices.zip"))
                 try:
                     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
                         for p in results:
@@ -499,10 +519,14 @@ class CropPageMixin:
         if stage_dir:
             try:
                 if not zip_ok:
-                    for p in results:
-                        if os.path.exists(p):
-                            os.replace(p, os.path.join(outdir, os.path.basename(p)))
-                    self.log("  ZIP 未成功，切片已放回输出目录。")
+                    moved = [p for p in results if os.path.exists(p)]
+                    names = [os.path.basename(p) for p in moved]
+                    _, dests = unique_batch(lambda i: [
+                        os.path.join(outdir, indexed_name(n, i)) for n in names])
+                    for src_path, dst_path in zip(moved, dests):
+                        os.replace(src_path, dst_path)
+                    self.log("  ZIP 未成功，切片已放回输出目录："
+                             + "、".join(os.path.basename(p) for p in dests))
                 shutil.rmtree(stage_dir, ignore_errors=True)
             except Exception as e:
                 self.log(f"  临时切片清理失败：{e}")
@@ -515,6 +539,8 @@ class CropPageMixin:
 
         self.crop_progress.setValue(100)
         self.progress_label.setText("完成")
+        if not (zip_enabled and zip_ok):
+            self.log("输出文件：" + "、".join(os.path.basename(p) for p in results))
         self.log("上传艺术作品时，在上传页控制台执行：")
         self.log("  $J('#image_width').val('1000');$J('#image_height').val('1');")
         self.log("完成！输出目录：" + outdir)

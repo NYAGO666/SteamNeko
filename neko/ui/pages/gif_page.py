@@ -3,8 +3,7 @@
 import os
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QListWidget, QComboBox
 from PySide6.QtWidgets import QGroupBox
 from PySide6.QtWidgets import QHBoxLayout
 from PySide6.QtWidgets import QLabel
@@ -16,12 +15,15 @@ from PySide6.QtWidgets import QSpinBox
 from PySide6.QtWidgets import QTextEdit
 from PySide6.QtWidgets import QVBoxLayout
 
+from neko.ui.widgets.checkbox import OutlinedCheckBox
 from neko.ui.widgets.dropzone import DropZone
 from PySide6.QtWidgets import QWidget
 
 from neko.common.format import human_size
-from neko.jobs.gif_job import GifWorker
-from neko.media.ffmpeg.probe import probe_media
+from neko.common.formats import GIF_INPUT_EXTS
+from neko.jobs.gif_job import BatchGifWorker
+
+from neko.ui.widgets.fps import add_fps_controls
 from neko.ui.paths import default_output_dir
 
 
@@ -40,26 +42,32 @@ class GifPageMixin:
         left = QGroupBox("GIF 压缩 / 转换")
         ll = QVBoxLayout(left)
 
-        self.gif_drop = DropZone(
-            "把 GIF 或视频拖进来，或点下方按钮选择\n\n"
-            "GIF → 压缩体积    ·    MP4 / WEBM / MKV / MOV → 转成 GIF\n"
-            "输出尺寸与输入完全一致，不缩放")
+        from PySide6.QtCore import QTimer
+        self.pending_compressions = []
+        self.gif_manual_state = None
+        self.gif_busy = False
+        self.gif_pending_timer = QTimer(self)
+        self.gif_pending_timer.setInterval(500)
+        self.gif_pending_timer.timeout.connect(self.start_pending_compression)
+        self.gif_paths = []
+        self.gif_drop = DropZone("拖入多个文件，按顺序处理 · 保持原尺寸\n图片压缩  /  GIF 压缩  /  视频转 GIF")
         self.gif_drop.setAlignment(Qt.AlignCenter)
-        self.gif_drop.setWordWrap(True)
-        self.gif_drop.setMinimumHeight(180)
-        # 边框由 DropZone 自己画（Qt 的虚线不跟随圆角），这里只留字号和内边距
-        self.gif_drop.setStyleSheet(
-            "QLabel { background:transparent; color:#a9c4dc; "
-            "font-size:11pt; padding:22px; }")
+        self.gif_drop.setMinimumHeight(74)
         ll.addWidget(self.gif_drop)
-
-        self.btn_gif_open = QPushButton("选择 GIF / 视频文件...")
+        self.gif_list = QListWidget()
+        self.gif_list.setSelectionMode(QListWidget.ExtendedSelection)
+        ll.addWidget(self.gif_list,1)
+        buttons = QHBoxLayout()
+        self.btn_gif_open = QPushButton("添加文件（可多选）")
         self.btn_gif_open.clicked.connect(self.choose_gif_file)
-        ll.addWidget(self.btn_gif_open)
-
+        self.gif_remove = QPushButton("移除选中")
+        self.gif_remove.clicked.connect(self.remove_gif_files)
+        self.gif_clear = QPushButton("清空")
+        self.gif_clear.clicked.connect(lambda: self.remove_gif_files(True))
+        for btn in (self.btn_gif_open,self.gif_remove,self.gif_clear):
+            buttons.addWidget(btn)
+        ll.addLayout(buttons)
         self.gif_info = QLabel("未选择文件")
-        self.gif_info.setWordWrap(True)
-        self.gif_info.setStyleSheet("color:#666;")
         ll.addWidget(self.gif_info)
 
         self.gif_progress = QProgressBar()
@@ -83,23 +91,44 @@ class GifPageMixin:
         row.addWidget(left, 1)
 
         right = QGroupBox("参数")
+        self.gif_params = right
         right.setFixedWidth(290)
         rl = QVBoxLayout(right)
 
-        rl.addWidget(QLabel("目标帧率"))
-        self.fps_combo = QComboBox()
-        self.fps_combo.addItems(["保持原帧率", "30 fps", "24 fps", "20 fps", "15 fps", "12 fps", "10 fps"])
-        self.fps_combo.setCurrentText("15 fps")
-        rl.addWidget(self.fps_combo)
-        rl.addWidget(QLabel("帧率越低体积越小，15fps 通常够用。"))
+        rl.addWidget(QLabel("单个文件目标"))
+        self.gif_budget = QComboBox()
+        for mb,title in ((0,"手动设置"),(2,"指南 · 小于 2 MB"),(5,"艺术 / 创意工坊 · 小于 5 MB"),(20,"小于 20 MB")):
+            self.gif_budget.addItem(title,mb)
+        rl.addWidget(self.gif_budget)
+        self.gif_extreme = OutlinedCheckBox("极限压缩")
+        self.gif_extreme.setObjectName("gifExtreme")
+        self.gif_extreme.setToolTip("保留原始宽高，自动选择较小的编码结果。可能出现色带，耗时更长。")
+        rl.addWidget(self.gif_extreme)
+        self.fps_slider = add_fps_controls(rl, "目标帧率")
 
-        rl.addWidget(QLabel("调色板颜色数"))
+        colors_label = QLabel("调色板颜色数")
+        colors_label.setObjectName("gifColorsLabel")
+        self.gif_extreme.toggled.connect(colors_label.setDisabled)
+        rl.addWidget(colors_label)
         self.colors_spin = QSpinBox()
-        self.colors_spin.setRange(2, 256)
+        self.colors_spin.setObjectName("gifColors")
+        self.colors_spin.setRange(3, 256)
         self.colors_spin.setValue(128)
         self.colors_spin.setSuffix(" 色")
+        self.gif_extreme.toggled.connect(self.colors_spin.setDisabled)
         rl.addWidget(self.colors_spin)
-        rl.addWidget(QLabel("GIF 最多 256 色；降到 128 肉眼差别不大。"))
+        color_hint = QLabel("GIF 最多支持 256 色。")
+        self.gif_extreme.toggled.connect(
+            lambda active: color_hint.setText("极限压缩自动选色，帧率仍可调整。" if active else "GIF 最多支持 256 色。")
+        )
+        rl.addWidget(color_hint)
+        def update_options():
+            manual = not self.gif_budget.currentData()
+            self.gif_extreme.setEnabled(manual)
+            self.fps_slider.setEnabled(manual)
+            self.colors_spin.setEnabled(manual and not self.gif_extreme.isChecked())
+            color_hint.setText("自动优化颜色和帧率，优先保留时长。" if not manual else "帧率与颜色用于 GIF 和视频。")
+        self.gif_budget.currentIndexChanged.connect(update_options)
 
         rl.addWidget(QLabel("输出目录"))
         od_row = QHBoxLayout()
@@ -137,15 +166,14 @@ class GifPageMixin:
         return page
 
     def gif_log_append(self, msg):
-        self.gif_log.append(str(msg))
+        self.gif_log.insertPlainText(str(msg)+"\n")
+        self.gif_log.ensureCursorVisible()
 
     def choose_gif_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择 GIF 或视频", "",
-            "媒体文件 (*.gif *.mp4 *.webm *.mkv *.mov);;"
-            "所有文件 (*.*)")
-        if path:
-            self.load_gif_source(path)
+        paths, _ = QFileDialog.getOpenFileNames(self,"选择图片、GIF 或视频","",
+            "媒体文件 (*.png *.jpg *.jpeg *.webp *.gif *.mp4 *.webm *.mkv *.mov)")
+        if paths:
+            self.load_gif_sources(paths)
 
     def choose_gif_outdir(self):
         d = QFileDialog.getExistingDirectory(self, "选择 GIF 输出目录")
@@ -153,87 +181,124 @@ class GifPageMixin:
             self.gif_out.setText(d)
 
     # ------------------------------------------------------------ GIF 页 ------
-    def load_gif_source(self, path):
-        try:
-            w, h, duration = probe_media(path)
-        except Exception as e:
-            QMessageBox.critical(self, "打不开文件", str(e))
-            return
-        self.gif_src = path
-        self.gif_duration = duration
-        src_kb = os.path.getsize(path)
-        # 载入后立刻把拖放区换成「已载入」状态，用户一眼能看出文件进来了
-        self.gif_drop.setText(
-            f"✓ 已载入：{os.path.basename(path)}\n\n"
-            f"{w}×{h}  ·  {duration:.1f}s  ·  {human_size(src_kb)}\n\n"
-            f"点下方「开始压缩 / 转换」处理，或重新拖入替换")
-        self.gif_drop.setStyleSheet(
-            "QLabel { background:#162a20; color:#9fe0b0; border:2px solid #3d9960; "
-            "border-radius:6px; font-size:11pt; padding:20px; }")
-        self.gif_info.setText(
-            f"{os.path.basename(path)}\n{w}×{h}  ·  {duration:.1f}s  ·  原体积 {human_size(src_kb)}")
-        ext = os.path.splitext(path)[1].lower()
-        suffix = "_converted.gif" if ext != ".gif" else "_compressed.gif"
-        self.gif_out_name = os.path.splitext(os.path.basename(path))[0] + suffix
-        # 输出目录不再跟随素材所在目录，保持统一的「桌面/艺术作品」。
+    def remove_gif_files(self, all_files=False):
+        indices = {self.gif_list.row(item) for item in self.gif_list.selectedItems()}
+        self.gif_paths = [p for i,p in enumerate(self.gif_paths) if not all_files and i not in indices]
+        self.refresh_gif_list()
+
+    def refresh_gif_list(self):
+        self.gif_list.clear()
+        for path in self.gif_paths:
+            size = human_size(os.path.getsize(path)) if os.path.isfile(path) else "文件不存在"
+            self.gif_list.addItem(f"{os.path.basename(path)}    ·    {size}")
+            self.gif_list.item(self.gif_list.count()-1).setToolTip(path)
+        self.gif_info.setText(f"共 {len(self.gif_paths)} 个文件 · 同名输出自动编号")
+        self.btn_gif_start.setEnabled(bool(self.gif_paths))
         self.gif_progress.setValue(0)
         self.gif_progress_label.setText("等待开始")
-        self.gif_log.append("=" * 58)
-        self.gif_log.append(f"已加载：{path}  ({w}×{h}, {duration:.1f}s, {human_size(src_kb)})")
-        self.gif_log.append("输出尺寸保持原样，不做任何缩放。")
-        self.btn_gif_start.setEnabled(True)
 
-    def do_gif(self):
-        if not getattr(self, "gif_src", None):
-            QMessageBox.warning(self, "还没选文件", "请先拖入 GIF 或视频。")
+    def start_pending_compression(self):
+        if self.gif_busy or (self.worker and self.worker.isRunning()):
             return
-        if self.worker is not None and self.worker.isRunning():
-            QMessageBox.warning(self, "正在处理", "上一任务还没完成，请稍候。")
-            return
+        if self.pending_compressions:
+            self.load_gif_sources(*self.pending_compressions.pop(0))
+        if not self.pending_compressions:
+            self.gif_pending_timer.stop()
 
-        fps_text = self.fps_combo.currentText()
-        fps = 0 if fps_text == "保持原帧率" else int(fps_text.split()[0])
-        colors = self.colors_spin.value()
+    def load_gif_sources(self, paths, mb=0, exchange=None):
+        if self.gif_busy or (self.worker and self.worker.isRunning()):
+            if mb:
+                self.pending_compressions.append((paths,mb,exchange))
+                self.gif_pending_timer.start()
+                self.gif_log_append("网站文件已排队，当前任务结束后开始。")
+            else:
+                self.gif_log_append("请等待当前任务完成再添加文件。")
+            return
+        if mb:
+            # A web batch owns the controls until the finished signal is handled.
+            self.gif_busy = True
+            self.gif_manual_state = (self.gif_paths, self.gif_budget.currentIndex())
+            self.gif_paths = []
+            self.gif_budget.setCurrentIndex(self.gif_budget.findData(mb))
+        known = {os.path.normcase(p) for p in self.gif_paths}
+        for path in paths:
+            if path.lower().endswith(GIF_INPUT_EXTS) and os.path.normcase(path) not in known:
+                self.gif_paths.append(path)
+                known.add(os.path.normcase(path))
+        self.refresh_gif_list()
+        if mb:
+            if len(paths) != len(self.gif_paths) or not self.gif_paths:
+                self.abort_web_batch(exchange, len(paths))
+                return
+            self.do_gif(exchange=exchange)
+
+    def abort_web_batch(self, exchange, count):
+        if exchange is not None:
+            exchange["results"] = [("", b"")] * count
+        self.gif_log_append("网站压缩已取消，未替换文件。")
+        self.gif_finished()
+
+    def do_gif(self, checked=False, *, exchange=None):
+        if not self.gif_paths or (self.worker and self.worker.isRunning()):
+            return
         outdir = self.gif_out.text().strip() or default_output_dir()
         self.gif_out.setText(outdir)
-        output = os.path.join(outdir, self.gif_out_name)
         if not os.path.isdir(outdir):
-            QMessageBox.warning(self, "输出目录不存在", "请选择有效的输出目录。")
-            return
-
-        self.gif_progress.setValue(0)
-        self.gif_progress_label.setText("准备中...")
-        self.btn_gif_start.setEnabled(False)
-        self.btn_gif_cancel.setEnabled(True)
-
-        self.worker = GifWorker(self.gif_src, output, fps, colors, self.gif_duration)
+            if self.gif_manual_state is None:
+                QMessageBox.warning(self,"输出目录不存在","请选择有效的输出目录。")
+                return
+            outdir = QFileDialog.getExistingDirectory(self, "原目录已失效，请选择网站压缩输出目录")
+            if not os.path.isdir(outdir):
+                self.abort_web_batch(exchange, len(self.gif_paths))
+                return
+            self.gif_out.setText(outdir)
+        self.gif_busy = True
+        self.refresh_gif_list()
+        self.gif_controls(False)
+        self.gif_index = 0
+        self.worker = BatchGifWorker(list(self.gif_paths),outdir,self.fps_slider.value(),
+                                     self.colors_spin.value(),self.gif_extreme.isChecked(),
+                                     self.gif_budget.currentData())
+        self.worker.exchange = exchange
         self.worker.log_sig.connect(self.gif_log_append)
+        self.worker.item.connect(self.gif_item)
         self.worker.progress_sig.connect(self.on_gif_progress)
-        self.worker.done_sig.connect(self.on_gif_done)
+        self.worker.summary.connect(self.gif_summary)
+        self.worker.finished.connect(self.gif_finished)
         self.worker.start()
 
-    def on_gif_progress(self, pct, text):
-        self.gif_progress.setValue(pct)
-        self.gif_progress_label.setText(text)
+    def gif_controls(self, enabled):
+        for widget in (self.btn_gif_start,self.btn_gif_open,self.gif_remove,self.gif_clear,
+                       self.gif_params):
+            widget.setEnabled(enabled)
+        self.btn_gif_cancel.setEnabled(not enabled)
 
-    def on_gif_done(self, output, err):
-        self.btn_gif_start.setEnabled(True)
-        self.btn_gif_cancel.setEnabled(False)
-        if err:
-            self.gif_log.append("处理失败：" + err)
-            QMessageBox.critical(self, "处理失败", err)
-            return
-        src_kb = os.path.getsize(self.gif_src)
-        out_kb = os.path.getsize(output)
-        ratio = (1 - out_kb / src_kb) * 100 if src_kb else 0
-        if ratio >= 0:
-            change = f"缩小 {ratio:.0f}%"
-        else:
-            change = f"增大 {abs(ratio):.0f}%（视频转 GIF 且尺寸不缩时常见）"
-        self.gif_progress.setValue(100)
-        self.gif_progress_label.setText("完成")
-        self.gif_log.append(f"完成：{human_size(src_kb)} → {human_size(out_kb)}（{change}）")
-        self.gif_log.append("输出：" + output)
-        QMessageBox.information(
-            self, "转换完成",
-            f"{human_size(src_kb)} → {human_size(out_kb)}（{change}）\n\n{output}")
+    def gif_item(self,index,status):
+        self.gif_index = index
+        self.gif_list.item(index).setText(f"{os.path.basename(self.gif_paths[index])}    ·    {status}")
+        self.gif_list.scrollToItem(self.gif_list.item(index))
+        self.on_gif_progress(0 if status=="处理中" else 100,status)
+
+    def on_gif_progress(self, pct, text):
+        total = len(self.gif_paths)
+        self.gif_progress.setValue((100*self.gif_index+pct)//total)
+        self.gif_progress_label.setText(f"{self.gif_index+1} / {total}   ·   {text}")
+
+    def gif_summary(self,success,over,cancelled):
+        msg = ("已取消" if cancelled else "处理结束")+f" · 已导出 {success}/{len(self.gif_paths)} 个"
+        if over:
+            msg += f" · {over} 个仍超限，请进一步压缩"
+        self.gif_progress_label.setText(msg)
+        self.gif_log_append(msg)
+
+    def gif_finished(self):
+        self.gif_busy = False
+        self.gif_controls(True)
+        if self.gif_manual_state is not None:
+            self.gif_paths, budget = self.gif_manual_state
+            self.gif_manual_state = None
+            self.gif_budget.setCurrentIndex(budget)
+            summary = self.gif_progress_label.text()
+            self.refresh_gif_list()
+            if not self.gif_paths:
+                self.gif_progress_label.setText(summary)

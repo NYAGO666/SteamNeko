@@ -15,7 +15,7 @@ VIDEO_EXTS = (".mp4", ".webm", ".gif", ".mkv", ".mov")
 ALL_EXTS = STATIC_EXTS + VIDEO_EXTS
 
 
-GIF_INPUT_EXTS = (".gif", ".mp4", ".webm", ".mkv", ".mov")
+GIF_INPUT_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm", ".mkv", ".mov")
 
 
 QUINT_INPUT_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp",

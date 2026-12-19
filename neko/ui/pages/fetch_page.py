@@ -38,7 +38,7 @@ class FetchPageMixin:
 
         tip = QLabel(
             "把链接粘到下面，一行一个，点【获取】自动下载：\n"
-            "  · Steam 背景直链（.jpg / .png / .gif / .webm / .mp4 等）；\n"
+            "  · Steam 点数背景或市场背景直链（支持网站「复制资源链接」）；\n"
             "  · steam.design 预览链接 \n"
             "  · 网易云歌曲链接 \n"
             "  · QQ 音乐歌曲链接 \n")

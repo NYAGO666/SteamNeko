@@ -4,6 +4,7 @@
 调用方：全部模块"""
 
 import os
+from pathlib import Path
 
 from neko.common import runtime
 
@@ -47,8 +48,7 @@ def app_root_dir():
     而且打包态走 runtime 分支不受影响，这个错误只在开发时出现，更难发现。
     改为向上寻找项目标记，并支持 STEAMNEKO_ROOT 环境变量覆盖（便携版/测试用）。
 
-    打包态一律问 common.runtime：Nuitka onefile 的 sys.executable 指向 %TEMP%
-    解包副本，直接取它的 dirname 会把 data/ 定位到临时目录（配置每次退出就丢）。
+    打包态由 common.runtime 定位 exe 所在目录。
     """
     if runtime.is_packed():
         return runtime.exe_dir()
@@ -81,6 +81,11 @@ def text_template_path():
 
 
 
+def workshop_skin_path():
+    """The Workshop skin ships with the executable and belongs to the client."""
+    return Path(__file__).resolve().parents[2] / "data" / "resource" / "workshop-skin.js"
+
+
 def resource_path(rel):
     """外置资源路径：始终从 exe / 源码同目录读，方便直接替换头像，不内嵌进 exe。"""
     return os.path.join(app_root_dir(), str(rel).replace("/", os.sep))
@@ -90,3 +95,35 @@ def resource_path(rel):
 
 def settings_path():
     return os.path.join(app_root_dir(), "data", "settings.json")
+
+
+# ---------------------------------------------------------------- 导出不覆盖 ----
+def indexed_name(path, idx):
+    """在扩展名前插入序号：idx=0 保持原名，1 → xxx_1.png，2 → xxx_2.png。"""
+    if not idx:
+        return os.fspath(path)
+    stem, ext = os.path.splitext(os.fspath(path))
+    return f"{stem}_{idx}{ext}"
+
+
+
+
+def unique_batch(make_names):
+    """整套批量导出共用同一个序号，避免出现一半原名一半 _1。
+
+    make_names(idx) -> 该序号下全部目标路径（idx=0 表示原名）。
+    返回 (实际序号, 路径列表)：取所有路径都不存在的最小非负整数。
+    """
+    idx = 0
+    while True:
+        paths = [os.fspath(p) for p in make_names(idx)]
+        if not any(os.path.exists(p) for p in paths):
+            return idx, paths
+        idx += 1
+
+
+
+
+def unique_path(path):
+    """单个导出文件不重名：空闲用原名，已存在依次用 原名_1、原名_2…"""
+    return unique_batch(lambda i: [indexed_name(path, i)])[1][0]

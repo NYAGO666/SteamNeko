@@ -33,7 +33,7 @@ app → ui (theme) → jobs → services → updater / media (geometry → image
 2. **`media/image/` 与 `media/ffmpeg/` 不许互相 import。** 共享的数学只能进 `media/geometry.py`。这是"预览等于输出"的唯一保证。
 3. **页面之间不许互相 import**，也不许通过 `parent()` 摸别人的控件。跨页只走 `AppContext` 或信号。
 4. **`jobs/` 不碰控件**：只发信号，不读输入框、不弹对话框。
-5. **路径一律走 `common/paths.py`。** 内置资源用 `bundled()`，`data/` 下资源用 `external()`。判定"是否打包"、取"真实 exe 路径"一律走 `common/runtime.py` —— 它是全项目**唯一**允许出现 `sys.frozen` / `_MEIPASS` / `__compiled__` / `sys.executable` 的文件（Nuitka onefile 下 `sys.executable` 指向 `%TEMP%`，直接用它必然出错）。
+5. **路径一律走 `common/paths.py`。** 内置资源用 `bundled()`，`data/` 下资源用 `external()`。判定"是否打包"、取"真实 exe 路径"一律走 `common/runtime.py` —— 它是全项目**唯一**允许出现 `sys.frozen` / `_MEIPASS` / `sys.executable` 的文件。
 6. **不许新建 `utils.py` / `helpers.py` / `common.py` 这类单文件垃圾抽屉。** `common/` 是目录，下辖六个有明确职责的文件，不受此限；判据是"能不能一句话说清这个文件的职责"。
 7. **模块级可变状态只能通过函数读，不许 `from x import 变量`。** `from neko.ui.theme.apply import CURRENT_THEME` 拿到的是导入那一刻的快照，`apply_theme` 的 `global` 改不到它——设置对话框每次 `showEvent` 都用旧副本重新 apply，表现为「换个主题、再点设置就跳回经典 Steam」。写 `current_theme()` 这类访问函数。同理适用于 `load_update_config()` 之类的"当前值"。
 8. **更新流程必须按下载物类型分流。** 清单里有 `kind: "inno"` 或 `is_inno_setup()` 嗅到安装包，只能走 `launch_installer()` 静默安装；**绝不能**用 `launch_updater()` 把安装包改名顶替 `SteamNeko.exe`（1.0 就是这么死的，见 CHANGELOG v3.8）。另外，等进程退出要等**同名 exe 全部消失**再空等 2 秒：PyInstaller 单文件模式的引导进程比 Python 进程晚退，攥着 exe 句柄的是它，只查 PID 必然 copy 失败。
@@ -126,9 +126,8 @@ app → ui (theme) → jobs → services → updater / media (geometry → image
 3. **`QThread` 子类字段不能叫 `start` / `end`**：会覆盖 `QThread.start()`，线程根本不启动，表现为"永远卡在准备中"。v3.0 根因。边界对象统一用 `ClipRange(t_start, t_end)`。
 4. **ffmpeg 输出侧的 `-t` 只对第一个 `-map` 生效**：多路输出要在 filter 层用 `trim` 截断，否则后几段帧数不一致。五等分必须靠 `quint_filter_graph` 内的 `trim` 保证。
 
-## 打包（v3.4：Nuitka）
+## 打包
 
-- 当前发版走 `python scripts/build_nuitka.py`（输出 `dist/nuitka/SteamNeko.exe`，约 41MB，首次编译 14 分钟）。
-- PyInstaller 路线（`steamneko.spec`）保留可回退，产物在 `dist/SteamNeko.exe`（66MB，65 秒）。
-- 发版一条命令：`python scripts/publish.py 1.1 --packer nuitka --notes "…"`；加 `--dry-run` 只打包不上传。
-- **Nuitka 三个坑**（详见 `ARCHITECTURE.md` 10.1）：不设 `sys.frozen`；`sys.executable` 指向 `%TEMP%` 解包副本；`--windows-console-mode` 不能用 `disable`（会把 stdout 置空，`--selftest-*` 全哑），要用 `hide`。
+- 主程序固定使用 PyInstaller onefile。运行 `python -m PyInstaller steamneko.spec --noconfirm --clean`，产物为 dist/SteamNeko.exe。
+- 安装包使用 installer/steamneko.iss，从 dist/SteamNeko.exe 取主程序。
+- 本地构建和生成清单可运行 `python scripts/publish.py 1.4 --dry-run`。复用现有安装包时加 --no-build。

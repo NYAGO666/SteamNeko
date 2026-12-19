@@ -6,6 +6,7 @@
 import os
 import subprocess
 import sys
+from neko.common.runtime import clear_bundle_environment
 
 # PyInstaller 单文件模式会给进程塞一组「运行时坐标」，让子进程复用父进程的解包目录：
 #   _PYI_APPLICATION_HOME_DIR = %TEMP%\_MEIxxxxxx
@@ -15,16 +16,12 @@ import sys
 # 直接去旧实例的 _MEI 目录找 python313.dll。而旧进程一退出，那个目录就被删了——
 # 用户看到的正是「Failed to load Python DLL ... 找不到指定的模块」，更新完不重启。
 # 手动双击不会出事，因为资源管理器传下来的环境里没有这些变量。
-_PYI_ENV_NAMES = ("_MEIPASS", "_MEIPASS2")
 
 
 def clean_launch_env():
     """给更新器用的环境变量副本：摘掉 PyInstaller 注入的运行时坐标。"""
     env = dict(os.environ)
-    for key in list(env):
-        upper = key.upper()
-        if upper.startswith("_PYI_") or upper in _PYI_ENV_NAMES:
-            env.pop(key, None)
+    clear_bundle_environment(env)
     return env
 
 

@@ -24,3 +24,30 @@ def default_output_dir():
     except OSError:
         pass
     return path
+
+
+def template_export_dir():
+    """模板导出默认目录：桌面/艺术作品/模板（不存在就创建）。"""
+    path = os.path.normpath(os.path.join(default_output_dir(), "模板"))
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        pass
+    return path
+
+
+def template_store_dir():
+    """模板库目录：客户端根目录/data/template/Neko_tpl（不存在就创建）。
+
+    导出的 .neko 会静默保存一份到这里，模板创作里的「打开」下拉也从这里读。
+    """
+    from neko.common.paths import app_root_dir
+
+    path = os.path.normpath(
+        os.path.join(app_root_dir(), "data", "template", "Neko_tpl")
+    )
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        pass
+    return path

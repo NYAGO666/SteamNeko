@@ -6,7 +6,6 @@ from PIL import Image
 from PySide6.QtCore import QTimer
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QComboBox
 from PySide6.QtWidgets import QFileDialog
 from PySide6.QtWidgets import QGridLayout
 from PySide6.QtWidgets import QGroupBox
@@ -23,6 +22,8 @@ from PySide6.QtWidgets import QWidget
 
 from neko.common.format import fmt_time
 from neko.common.format import human_size
+from neko.common.paths import unique_batch
+from neko.media.geometry import QUINT_COUNT
 from neko.jobs.preview_jobs import SeekFrameWorker
 from neko.jobs.preview_jobs import ThumbWorker
 from neko.jobs.quint_job import QuintWorker
@@ -35,6 +36,7 @@ from neko.media.geometry import QUINT_W
 from neko.media.geometry import quint_normalize_view
 from neko.media.image.gif import gif_duration_seconds
 from neko.media.image.gif import is_dynamic_file
+from neko.ui.widgets.fps import add_fps_controls
 from neko.ui.paths import default_output_dir
 from neko.ui.widgets.quint_preview import QuintPreviewWidget
 from neko.ui.widgets.timeline import TimelineWidget
@@ -129,15 +131,9 @@ class QuintPageMixin:
         self.qv_zoom, self.qv_zoom_lab = add_row(2, "缩放", 20, 400, 100)
         self.qv_angle, self.qv_angle_lab = add_row(3, "旋转", -180, 180, 0)
 
-        tip = QLabel("拖拽移动 · Shift+拖拽旋转 · 滚轮缩放 · 双击复位\n"
-                     "100% = 原铺满效果；小于 100% 会留黑边。")
-        tip.setWordWrap(True)
-        tip.setStyleSheet("color:#8fa8bd; font-size:8pt;")
-        vg.addWidget(tip, 4, 0, 1, 3)
-
         self.qv_reset = QPushButton("重置取景")
         self.qv_reset.clicked.connect(self.reset_quint_view)
-        vg.addWidget(self.qv_reset, 5, 0, 1, 3)
+        vg.addWidget(self.qv_reset, 4, 0, 1, 3)
         rv.addWidget(view_g)
 
         for sld in (self.qv_dx, self.qv_dy, self.qv_zoom, self.qv_angle):
@@ -145,12 +141,7 @@ class QuintPageMixin:
         self.quint_preview.viewChanged.connect(self._on_preview_view)
         self._update_view_labels()
 
-        rv.addWidget(QLabel("输出帧率"))
-        self.quint_fps = QComboBox()
-        self.quint_fps.addItems(["6 fps", "10 fps", "12 fps", "15 fps", "20 fps", "24 fps", "30 fps"])
-        self.quint_fps.setCurrentText("6 fps")
-        rv.addWidget(self.quint_fps)
-        rv.addWidget(QLabel("帧率越高体积越大，6fps 最省空间。"))
+        self.quint_fps = add_fps_controls(rv, "输出帧率")
 
         rv.addWidget(QLabel("文件名前缀"))
         self.quint_prefix = QLineEdit()
@@ -323,7 +314,16 @@ class QuintPageMixin:
         if not os.path.isdir(outdir):
             QMessageBox.warning(self, "输出目录不存在", "请选择有效的输出目录。")
             return
-        fps = int(self.quint_fps.currentText().split()[0])
+        # 不覆盖旧切片：5 个 GIF 整套共用同一个序号，如 output_gif_1_part1.gif
+        def quint_names(i):
+            p = prefix if i == 0 else f"{prefix}_{i}"
+            return [os.path.join(outdir, f"{p}_part{n}.gif")
+                    for n in range(1, QUINT_COUNT + 1)]
+
+        idx, _ = unique_batch(quint_names)
+        if idx:
+            prefix = f"{prefix}_{idx}"
+        fps = self.quint_fps.value()
         # 动态素材按轨道选区切；静态素材忽略区间
         if self.quint_is_static:
             seg_start, seg_end = 0.0, None
@@ -342,6 +342,7 @@ class QuintPageMixin:
                                   seg_start, seg_end, self.quint_view,
                                   (self.quint_src_w, self.quint_src_h))
         vx, vy, vz, va = self.quint_view
+        self.quint_log_append(f"输出前缀：{prefix}")
         self.quint_log_append(
             f"取景：偏移 {vx:+.0f},{vy:+.0f} · 缩放 {vz * 100:.0f}% · 旋转 {va:+.0f}°")
         if seg_end is not None:

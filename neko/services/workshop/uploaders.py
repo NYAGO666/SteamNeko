@@ -9,7 +9,7 @@ import re
 from PySide6.QtCore import QThread
 from PySide6.QtCore import Signal
 
-from neko.common.paths import resource_path
+from neko.common.paths import resource_path, workshop_skin_path
 from neko.media.geometry import QUINT_MAX_BYTES
 from neko.services.workshop.constants import BUNDLED_EXTENSION_DIR
 from neko.services.workshop.constants import CHAT_UPLOADER_ID
@@ -724,34 +724,72 @@ class UploadWorker(QThread):
             300, "等待 Steam 登录 / 聊天上传器超时（5 分钟）。")
         self._check()
 
-        # 2) 等 Steam Chat 的 CM 连接就绪（#connection[data-connected=true]）。
-        #    这时 #upload 才会被扩展解除禁用。
-        self.log_sig.emit("等待 Steam Chat 连接就绪...")
-        self._chat_wait(
-            lambda s: s.find_elements(By.CSS_SELECTOR,
-                                      "#connection[data-connected='true']") or None,
-            180, "Steam Chat 未连接。请确认已登录 Steam，然后点上传器里的“检查连接”。")
-        self._check()
+        # 登录跳转可能重建上传器。只在提交前恢复队列，提交后绝不重试发布。
+        from selenium.common.exceptions import (
+            DetachedShadowRootException, StaleElementReferenceException,
+        )
+        try:
+            skin = Path(workshop_skin_path()).read_text(encoding="utf-8")
+        except OSError:
+            skin = ""
+            self.log_sig.emit("未找到 SteamNeko 界面，继续使用原上传页。")
 
-        # 3) 一次性把文件塞进扩展的文件输入（send_keys 触发的是可信 change 事件）。
-        #    扩展自己会做 GIF 预处理/缩略图/队列，我们完全不插手文件内容。
-        file_input = self._chat_wait(
-            lambda s: s.find_elements(By.CSS_SELECTOR, "#files:not([disabled])") or None,
-            30, "上传器的文件选择框不可用。")[0]
+        from urllib.parse import parse_qs, urlsplit
+        target = urlsplit(CHAT_WORKSHOP_URL)
         joined = "\n".join(str(Path(p).resolve()) for p in paths)
-        file_input.send_keys(joined)
-        self.log_sig.emit(f"已选入 {len(paths)} 个文件，等待上传器生成队列...")
-        self.progress_sig.emit(30, "已选文件")
+        expected = sorted(Path(p).name for p in paths)
+        queued_root = None
+        ready_rows = None
 
-        # 4) 等扩展把每个文件都处理完（队列行 .file 数 == 文件数，上传按钮可用）。
-        self._chat_wait(
-            lambda s: (s.find_elements(By.CSS_SELECTOR, "#list .file")
-                       if len(s.find_elements(By.CSS_SELECTOR, "#list .file")) >= len(paths)
-                       else None),
-            90, "上传器未生成完整文件队列（文件可能过大或格式不支持）。")
+        def prepare(s):
+            nonlocal queued_root, ready_rows
+            try:
+                if s.id != queued_root:
+                    page = urlsplit(d.current_url)
+                    if ((page.scheme, page.netloc, page.path) != (target.scheme, target.netloc, target.path)
+                            or parse_qs(page.query).get("steamprofile_video") != ["workshop"]):
+                        return None
+                    inputs = s.find_elements(By.CSS_SELECTOR, "#files:not([disabled])")
+                    if not inputs:
+                        return None
+                    if s.find_elements(By.CSS_SELECTOR, "#list .file"):
+                        raise RuntimeError("上传器已有其他文件，已停止自动上传。")
+                    if skin:
+                        try:
+                            d.execute_script(skin)
+                        except Exception as exc:
+                            self.log_sig.emit(f"未能加载 SteamNeko 界面（{type(exc).__name__}）")
+                    self._check()
+                    inputs[0].send_keys(joined)
+                    queued_root, ready_rows = s.id, None
+                    self.log_sig.emit(f"已自动选入 {len(paths)} 个文件，正在检查队列。")
+                    self.progress_sig.emit(30, "已选文件")
+                errors = s.find_elements(By.CSS_SELECTOR, "#status.error")
+                if errors and errors[0].text:
+                    raise RuntimeError("文件检查失败：" + errors[0].text[:200])
+                rows = s.find_elements(By.CSS_SELECTOR, "#list .file .name")
+                ids = [row.id for row in rows]
+                if ready_rows is not None and ready_rows != ids:
+                    raise RuntimeError("文件队列已更改，已停止自动上传。")
+                if len(rows) != len(expected):
+                    return None
+                if ready_rows is None:
+                    if sorted(r.get_property("textContent") for r in rows) != expected:
+                        raise RuntimeError("上传器中的文件与客户端选择不一致，已停止自动上传。")
+                    ready_rows = ids
+                    self.log_sig.emit("文件已就绪，Steam 连接成功后将自动上传，无需拖入文件。")
+                    self.progress_sig.emit(45, "等待 Steam 连接")
+                if not s.find_elements(By.CSS_SELECTOR, "#connection[data-connected='true']"):
+                    return None
+                buttons = s.find_elements(By.CSS_SELECTOR, "#upload:not([disabled])")
+                if buttons and s.find_elements(By.CSS_SELECTOR, "#recovery:not([hidden])"):
+                    raise RuntimeError("请先确认上传器中的 Steam 账号和连接提示，已停止自动上传。")
+                return buttons[0] if buttons else None
+            except (DetachedShadowRootException, StaleElementReferenceException):
+                return None
+
         upload_btn = self._chat_wait(
-            lambda s: s.find_elements(By.CSS_SELECTOR, "#upload:not([disabled])") or None,
-            60, "Steam 未就绪，上传按钮不可用。")[0]
+            prepare, 180, "未能就绪。请检查 Steam 登录状态、上传器连接和文件队列。")
         self._check()
 
         # 5) 点扩展自己的上传按钮。必须是 WebDriver 的真实点击：

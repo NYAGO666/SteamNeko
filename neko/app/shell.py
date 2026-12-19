@@ -38,6 +38,7 @@ from neko.common.json_store import load_text_templates
 from neko.common.paths import app_root_dir
 from neko.common.paths import resource_path
 from neko.jobs.player import PreviewPlayer
+from neko.jobs.crop_player import CropPlayer
 from neko.jobs.update_jobs import UpdateCheckWorker
 from neko.jobs.update_jobs import UpdateDownloadWorker
 from neko.services.workshop.constants import UPLOAD_EXTS
@@ -51,6 +52,7 @@ from neko.updater.script import launch_installer
 from neko.updater.script import launch_updater
 from neko.version import APP_TITLE
 from neko.version import APP_VERSION
+from neko.common.edition import AUTHOR
 from neko.version import version_newer
 
 from PySide6.QtWidgets import QMainWindow
@@ -59,7 +61,8 @@ from neko.ui.pages.quint_page import QuintPageMixin
 from neko.ui.pages.gif_page import GifPageMixin
 from neko.ui.pages.fetch_page import FetchPageMixin
 from neko.ui.pages.upload_page import UploadPageMixin
-from neko.ui.pages.guide_page import GuidePageMixin
+from neko.ui.pages.cutout_page import CutoutPage
+from neko.ui.pages.guide_page import GUIDE_SOURCE_EXTS, GuidePageMixin
 
 
 class ShellMixin:
@@ -70,7 +73,7 @@ class ShellMixin:
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP_TITLE)
+        self.setWindowTitle(APP_TITLE + ("  ·  作者版" if AUTHOR else ""))
         # 窗口图标（标题栏 + 任务栏）：外置 data/resource/app.png，与 exe 图标同一张图
         _icon = QIcon(resource_path(os.path.join("data", "resource", "app.png")))
         if not _icon.isNull():
@@ -118,7 +121,7 @@ class ShellMixin:
         self._build_ui()
         self.preview.stickersChanged.connect(self._on_stickers_changed)
         self.preview.selectedChanged.connect(self._on_preview_selected)
-        self.crop_player = PreviewPlayer(self.preview, loop=True)
+        self.crop_player = CropPlayer(self.preview, self.log)
         self.quint_player = PreviewPlayer(self.quint_preview, loop=False)
         self.quint_player.posChanged.connect(self.timeline.set_playhead)
         self.quint_player.stopped.connect(self._on_seg_play_stopped)
@@ -139,7 +142,8 @@ class ShellMixin:
         self.log("就绪。顶部按钮可切换五个模块；动态素材预览窗会循环播放。")
         # 启动后延迟 1.5 秒静默检查一次版本：没配置 / 网络失败都无声跳过，
         # 只有确实发现新版本才弹窗提醒。
-        QTimer.singleShot(1500, self._startup_check_update)
+        if not AUTHOR:
+            QTimer.singleShot(1500, self._startup_check_update)
 
     # -------------------------------------------------------- 启动更新检查 ----
     def _startup_check_update(self):
@@ -255,7 +259,15 @@ class ShellMixin:
         # 顶部：标题 + 功能切换按钮
         top = QHBoxLayout()
         title_box = QVBoxLayout()
-        title = QLabel("SteamNeko")
+        title = QLabel(
+            '<a href="/" style="text-decoration:none">'
+            '<span style="color:#ffffff">Steam</span><span style="color:#79d6ff">Neko</span></a>'
+        )
+        title.setObjectName("websiteBrand")
+        title.setAccessibleName("SteamNeko 网站首页")
+        title.setToolTip("打开 SteamNeko 网站首页")
+        title.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        title.linkActivated.connect(self.open_website)
         # 标题专用字体：从外置 data/resource/fonts/ 加载第一个字体文件（不内嵌，可随时替换）
         # 只作用于这一个标题 QLabel，其它文字保持系统默认字体。
         title_font = QFont()
@@ -272,7 +284,7 @@ class ShellMixin:
                     break
         title.setFont(title_font)
         title.setStyleSheet("font-size:22pt; font-weight:bold;")
-        title_box.addWidget(title)
+        title_box.addWidget(title, 0, Qt.AlignLeft | Qt.AlignVCenter)
         #sub = QLabel("背景切割  ·  GIF 压缩/转换  ·  切割五等分  ·  获取Steam背景  ·  上传  ·  全程无黑框，带进度条")
         #sub.setStyleSheet("color:#666; font-size:9pt;")
         #title_box.addWidget(sub)
@@ -281,17 +293,19 @@ class ShellMixin:
         # 五个功能按钮常驻，当前所在页高亮。上传永远排最后一个。
         # 样式不写在这里：交给全局 QSS 的 QPushButton[role="tab"]，
         # 这样切换主题时导航条跟着主题走，不用把颜色硬编码第二遍。
+        self.btn_studio_tab = QPushButton("作图坊")
         self.btn_crop_tab = QPushButton("背景切割")
         self.btn_gif_tab = QPushButton("压缩/转换 GIF")
         self.btn_quint_tab = QPushButton("切割五等分")
         self.btn_fetch_tab = QPushButton("获取steam背景")
         self.btn_upload_tab = QPushButton("上传")
-        for b in (self.btn_crop_tab, self.btn_gif_tab, self.btn_quint_tab,
+        for b in (self.btn_studio_tab, self.btn_crop_tab, self.btn_gif_tab, self.btn_quint_tab,
                   self.btn_fetch_tab, self.btn_upload_tab):
             b.setCheckable(True)
             b.setProperty("role", "tab")
             b.setCursor(QCursor(Qt.PointingHandCursor))
         self.btn_crop_tab.setChecked(True)
+        self.btn_studio_tab.clicked.connect(self.open_studio)
         self.btn_crop_tab.clicked.connect(lambda: self.switch_mode(0))
         self.btn_gif_tab.clicked.connect(lambda: self.switch_mode(1))
         self.btn_quint_tab.clicked.connect(lambda: self.switch_mode(2))
@@ -299,6 +313,7 @@ class ShellMixin:
         self.btn_upload_tab.clicked.connect(lambda: self.switch_mode(4))
         tab_box = QHBoxLayout()
         tab_box.setSpacing(6)
+        tab_box.addWidget(self.btn_studio_tab)
         tab_box.addWidget(self.btn_crop_tab)
         tab_box.addWidget(self.btn_gif_tab)
         tab_box.addWidget(self.btn_quint_tab)
@@ -330,7 +345,11 @@ class ShellMixin:
         self.stack.addWidget(self._build_gif_page())      # 1
         self.stack.addWidget(self._build_quint_page())    # 2
         self.stack.addWidget(self._build_fetch_page())    # 3
-        self.stack.addWidget(self._build_upload_page())   # 4 —— 永远最后
+        self.stack.addWidget(self._build_upload_page())   # 4
+        self.studio_page = self._build_studio_page()
+        self.cutout_page = CutoutPage(self.open_studio)
+        self.studio_stack.addWidget(self.cutout_page)
+        self.stack.addWidget(self.studio_page)
         root.addWidget(self.stack, 1)
 
         # 所有输出目录统一默认到「桌面/艺术作品」，启动时自动建好该文件夹。
@@ -366,6 +385,20 @@ class ShellMixin:
         self.settings_dialog.raise_()
         self.settings_dialog.activateWindow()
 
+    def open_website(self, path):
+        """Only open the browser on explicit clicks. Both editions share the site address."""
+        try:
+            with open(resource_path("data/resource/website.txt"), encoding="utf-8-sig") as config:
+                url = QUrl(config.read().strip())
+        except OSError:
+            url = QUrl()
+        if not url.isValid() or url.scheme() not in ("http", "https") or not url.host():
+            QMessageBox.warning(self, "无法打开网站", "请检查 data/resource/website.txt 中的网站地址。")
+            return
+        url.setPath(path)
+        if not QDesktopServices.openUrl(url):
+            QMessageBox.warning(self, "无法打开网站", "请在浏览器中访问 " + url.toString())
+
     def open_fancy_fonts(self):
         """用系统默认浏览器打开花体字库网站。"""
         url = QUrl("https://yaytext.com/")
@@ -396,6 +429,10 @@ class ShellMixin:
         return "0%" if n == 0 else f"{n:+d}%"
 
     # ------------------------------------------------------------ 切换 --------
+    def open_studio(self):
+        self.studio_stack.setCurrentWidget(self.studio_menu)
+        self.switch_mode(self.stack.indexOf(self.studio_page))
+
     def switch_mode(self, index):
         self.stack.setCurrentIndex(index)
         self.btn_crop_tab.setChecked(index == 0)
@@ -406,14 +443,34 @@ class ShellMixin:
         # 每次点顶部「上传」都回到类型选择页，让用户重新选艺术作品/创意工坊/指南
         if index == 4 and hasattr(self, "upload_substack"):
             self.upload_substack.setCurrentIndex(0)
-        if index != 4 and hasattr(self, "guide_preview"):
-            self.guide_preview.pause()
+        in_studio = self.stack.currentWidget() is self.studio_page
+        self.btn_studio_tab.setChecked(in_studio)
+        self._sync_studio_preview()
 
     def closeEvent(self, event):
+        editors = list(self.editors.values())
+        if any(editor.dirty or editor.job for editor in editors):
+            from PySide6.QtWidgets import QMessageBox
+            if QMessageBox.question(self, "退出 SteamNeko", "作图坊有未保存的编辑或运行中的任务，确认退出？") != QMessageBox.Yes:
+                event.ignore()
+                return
+        for editor in editors:
+            if editor.job:
+                editor.stop()
+                editor.job.wait()
         # 退出前停掉所有预览/抽帧线程，避免后台 ffmpeg 残留
         try:
+            if self.cutout_page.job is not None:
+                self.cutout_page.job.wait()
             self.crop_player.stop()
             self.quint_player.stop()
+            self.guide_preview.pause()
+            self._guide_fast_timer.stop()
+            self.guide_speed_debounce.stop()
+            self.guide_hd_debounce.stop()
+            self._guide_request_token += 1
+            for worker in self._guide_workers[:]:
+                worker.wait()
             for key in ("thumb_worker", "seek_worker"):
                 w = getattr(self, key, None)
                 if w is not None and w.isRunning():
@@ -433,6 +490,9 @@ class ShellMixin:
                 fw.wait(1500)
         except Exception:
             pass
+        if self.worker and self.worker.isRunning():
+            self.worker.cancel()
+            self.worker.wait()
         super().closeEvent(event)
 
     def log(self, msg):
@@ -442,7 +502,10 @@ class ShellMixin:
     def dragEnterEvent(self, event: QDragEnterEvent):
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()]
         idx = self.stack.currentIndex()
-        exts = (UPLOAD_EXTS if idx == 3 else
+        exts = (GUIDE_SOURCE_EXTS if self._in_guide_creator() or self.cutout_page.isVisible() else
+                () if self.stack.currentWidget() is self.studio_page else
+                UPLOAD_EXTS if idx == 4 and self.upload_substack.currentIndex() == 1 else
+                (".gif",) if idx == 4 and self.upload_substack.currentIndex() == 2 else
                 GIF_INPUT_EXTS if idx == 1 else
                 QUINT_INPUT_EXTS if idx == 2 else ALL_EXTS)
         if any(p.lower().endswith(exts) for p in paths):
@@ -459,7 +522,7 @@ class ShellMixin:
         if idx == 1:
             media = [p for p in paths if p.lower().endswith(GIF_INPUT_EXTS)]
             if media:
-                self.load_gif_source(media[0])
+                self.load_gif_sources(media)
                 event.acceptProposedAction()
             else:
                 event.ignore()
@@ -473,22 +536,25 @@ class ShellMixin:
         elif idx == 3:
             # 获取背景页：这里只收链接文本，拖入文件无意义
             event.ignore()
-        elif idx == 4:
-            if self.upload_substack.currentIndex() == 2:
-                # 指南子页：拖入的第一张图片当作旋转模板的原图
-                pics = [p for p in paths if p.lower().endswith(
-                    (".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"))]
-                if pics and self.load_guide_source(pics[0]):
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
+        elif self.stack.currentWidget() is self.studio_page:
+            pics = [p for p in paths if p.lower().endswith(GUIDE_SOURCE_EXTS)]
+            if self.cutout_page.isVisible() and pics and self.cutout_page.add_images(pics):
+                event.acceptProposedAction()
+            elif self._in_guide_creator() and pics and self.load_guide_source(pics[0]):
+                event.acceptProposedAction()
             else:
-                # 艺术作品 / 创意工坊：把拖入的多个文件全部加入待上传列表
-                added = self.add_upload_files(paths)
-                if added:
-                    event.acceptProposedAction()
-                else:
-                    event.ignore()
+                event.ignore()
+        elif idx == 4:
+            subpage = self.upload_substack.currentIndex()
+            if subpage == 2:
+                gifs = [p for p in paths if p.lower().endswith(".gif")]
+                added = bool(gifs and self.load_guide_upload_gif(gifs[0]))
+            else:
+                added = subpage == 1 and self.add_upload_files(paths)
+            if added:
+                event.acceptProposedAction()
+            else:
+                event.ignore()
         else:
             media = [p for p in paths if p.lower().endswith(ALL_EXTS)]
             if media:

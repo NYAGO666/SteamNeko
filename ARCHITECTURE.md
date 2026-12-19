@@ -82,7 +82,7 @@ SteamNeko/                         ← 仓库根 == 运行时程序根（app_roo
 └─ neko/
    ├─ version.py                   ← APP_VERSION / APP_TITLE 唯一来源
    ├─ common/                      ← L0 通用能力（仅标准库）
-   │  ├─ runtime.py                ← ★ 打包器差异唯一收口（frozen/_MEIPASS/__compiled__/真实 exe）
+   │  ├─ runtime.py                ← ★ PyInstaller 路径（frozen/_MEIPASS/真实 exe）
    │  ├─ paths.py                  ← app_root_dir / external / bundled / 默认输出目录
    │  ├─ proc.py                   ← 隐藏窗口子进程、可 kill、超时
    │  ├─ net.py                    ← 出网判错（10061/超时）/ 代理探测 / 三组 UA 常量
@@ -159,7 +159,7 @@ L0  common/         仅标准库，不依赖任何内部模块
 
 | 模块 | 职责（一句） | 包含 |
 |---|---|---|
-| `runtime.py` | `[v3.4 已落地]` 打包器差异的唯一收口：PyInstaller 与 Nuitka 的路径语义不同，全部在这里翻译成一套 | `packer()`、`is_packed()`、`exe_path()`、`exe_dir()`、`bundle_dir()`、`find_bundled()` |
+| `runtime.py` | 集中处理 PyInstaller 与源码态的运行时路径 | `packer()`、`is_packed()`、`exe_path()`、`exe_dir()`、`bundle_dir()`、`find_bundled()` |
 | `paths.py` | 全项目唯一的路径解析，把"程序根"从散落判断收敛成一个函数 | `app_root()`、`external()`、`bundled()`、`data_path()`、`default_output_dir()` |
 | `proc.py` | 统一"不弹黑框、可 kill、超时可中断"的子进程启动 | `NO_WINDOW`、`run_hidden()`、`popen_hidden()` |
 | `net.py` | `[v3.2.2 已落地]` 出网错误的**判断与解释** + 代理状态探测，不接管请求本身 | `UA_DESKTOP/UA_CHROME/UA_MOBILE`、`is_refused()`、`is_timeout()`、`proxies()`、`registry_proxy()`、`proxy_entry()`、`proxy_summary()`、`describe()` |
@@ -291,7 +291,7 @@ L0  common/         仅标准库，不依赖任何内部模块
 5. **`jobs/` 不碰控件。** 只发信号、只调下层，不读 `QLineEdit`、不弹 `QMessageBox`。
 6. **`services/` 不知道 Qt 线程。** 取消靠 `CancelToken`，日志靠 `ProgressSink`；不许出现 `Signal`。
 7. **`ui/widgets/` 不 import `ui/pages/`。**
-8. **`common/runtime.py` 是全项目唯一读 `sys.frozen` / `_MEIPASS` / `__compiled__` / `sys.executable` 的地方。** `[v3.4]` 原规则指定的是 `paths.py`，但打包器从 PyInstaller 换成 Nuitka 后，光靠 `sys.frozen` 判不出"是否打包"、光靠 `sys.executable` 也取不到真实 exe（详见 10.3），差异必须收口在一个文件里。`paths.app_root_dir()` 只是它的调用方。
+8. `common/runtime.py` 集中读取 PyInstaller 运行时标记、安装位置与内置资源目录。
 9. **`ui/theme/` 不 import `ui/pages|widgets`。** 反过来可以。
 10. **只有 `app/` 与入口薄壳可以 import 全部。**
 11. **禁止 `utils.py` / `helpers.py` / `common.py` 这类单文件垃圾抽屉。** `[v2]` `common/` 目录本身不受此限，因为它的每个文件都有单一职责和明确名字；判据是"能不能用一句话说清这个文件的职责"。
@@ -393,36 +393,9 @@ L0  common/         仅标准库，不依赖任何内部模块
 所以目录选择不是偏好问题，是更新链路的前置条件。
 
 `[v3]` `optimize=2`（等价 `python -OO`）已开启：exe 内 69 个模块中，docstring 带「不负责 / 调用方」
-设计说明的从 47 个降到 0，体积 67.0 → 66.0 MB。函数名、模块名、字符串常量仍在，
-这是 Python 结构决定的，`optimize` 管不到。要再往下就只能换 Nuitka 编译成机器码。
+设计说明的从 47 个降到 0，体积 67.0 → 66.0 MB。函数名、模块名、字符串常量仍在。
 
-`[v3.4]` **已换 Nuitka**（`scripts/build_nuitka.py`，PyInstaller 路线保留可回退）：
-
-| 项 | PyInstaller | Nuitka |
-|---|---|---|
-| exe 体积 | 66.0 MB | **41.0 MB** |
-| 首次编译 | 65 秒 | 14 分钟（改一行代码也要重编，增量约 3-5 分钟） |
-| 冷启动（`--selftest-env` 计时） | 1.9 s | **0.9 s** |
-| 反编译门槛 | `optimize=2` 只去掉 docstring；字节码用工具可基本还原 | Python 代码先转 C 再编译，无字节码可还原 |
-| C 编译器 | 不需要 | 自带 zig（约 50 MB，`--assume-yes-for-downloads` 自动下载），**不必装 MinGW/MSVC** |
-| docstring / assert | 靠 `optimize=2` | 靠 `--python-flag=-OO` |
-
-同一个 onefile 模型，Nuitka 解包 + 导入反而比 PyInstaller 快一倍，与"编译比解释慢"的直觉相反 ——
-因为它省掉了 PyInstaller 那套 import hook 与 PYZ 查找。
-
-**Nuitka 特有的三个坑**（都已在 `common/runtime.py` 里处理，改这块代码前先读）：
-
-1. **不设 `sys.frozen`。** 只判 `sys.frozen` 会把打包态当源码态，去"向上找项目标记"，
-   在用户机上兜底返回包目录，`data/` 与配置全部写错位置。
-2. **`sys.executable` 指向 `%TEMP%\onefile_xxx\python.exe`。** 照 PyInstaller 写法取
-   `dirname(sys.executable)` 当程序根，配置会写进临时目录、进程退出即消失（表现为"设置不保存"）。
-   真实 exe 只有 `argv[0]`（或 `__compiled__.original_argv0`）。
-3. **`--windows-console-mode` 不能用 `disable`。** `disable` 会把 stdout 置空，
-   `--selftest-env` 这类靠 stdout 输出的诊断直接哑掉；要用 `hide`（无窗口但流仍可写）。
-
-发布目录由 `scripts/build_release.py` 组装并校验（exe 与 `data/` 必须同级，缺 `data/bin/ffmpeg.exe`
-时程序仍能启动、但第一次导出媒体才失败，属于最难排查的一类故障）。Nuitka 产物输出到
-`dist/nuitka/`，安装包脚本用 `/DMyAppExeDir=` 指定取哪个目录的 exe。
+主程序固定由 PyInstaller 输出到 `dist/SteamNeko.exe`，Inno Setup 从该路径读取并生成安装包。`scripts/build_release.py` 可单独组装便携目录，并校验外置 ffmpeg。
 
 ### 10.2 入口薄壳保持原名，"先钩子后 Qt"
 
@@ -436,9 +409,7 @@ L0  common/         仅标准库，不依赖任何内部模块
 
 v2 放 `neko/common/paths.py`，问题是同一个。正确做法：按"向上寻找标记"解析（找到同时含 `neko/` 与 `steamneko.spec` 的目录），并支持 `STEAMNEKO_ROOT` 环境变量覆盖。开发态启动时打印一次解析结果。
 
-`[v3.4]` 开发态逻辑没变，但**打包态**从"Nuitka 也会走到这里"变成了雷：打包态判定交给
-`common/runtime.py`（判 `__compiled__` / `_MEIPASS`，再取 `argv[0]` 而不是 `sys.executable`），
-`app_root_dir()` 只是一行 `return runtime.exe_dir()`。判定细节见 10.1 的三个坑。
+打包态由 `common/runtime.py` 判定，并通过 `sys.executable` 定位已安装的 exe。`app_root_dir()` 使用其所在目录。
 
 ### 10.4 两条资源通道必须显式分开
 

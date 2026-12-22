@@ -1,4 +1,5 @@
-"""Build the public Windows installer. No publishing or website changes."""
+"""Build the public portable EXE by default. No publishing or website changes."""
+import argparse
 from pathlib import Path
 import os
 import shutil
@@ -14,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from neko.version import APP_VERSION
 
 
-def package(stage, author):
+def package(stage, author, installer=False):
     name = "SteamNeko-Author" if author else "SteamNeko"
     edition = "author" if author else "public"
     dist = stage / "dist"
@@ -28,19 +29,29 @@ def package(stage, author):
     skin = "data/resource/workshop-skin.js"
     if arc.extract(os.path.normpath(skin)) != (ROOT / skin).read_bytes():
         raise RuntimeError("Workshop skin mismatch")
+    manager = "data/resource/extension/steamneko-manager/manager.js"
+    if arc.extract(os.path.normpath(manager)) != (ROOT / manager).read_bytes():
+        raise RuntimeError("Workshop manager mismatch")
     # Test with a disposable copy of the runtime resources only.
     shutil.copytree(ROOT / "data", dist / "data", dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("workshop-skin.js", "settings.json", "update.json", "update"))
+                    ignore=shutil.ignore_patterns("workshop-skin.js", "steamneko-manager", "settings.json", "update.json", "update"))
     subprocess.run([str(exe), "--selftest-env", "--check-cutout"], cwd=dist,
                    check=True, timeout=150, creationflags=subprocess.CREATE_NO_WINDOW)
     report = (dist / "_selftest.txt").read_text(encoding="utf8")
     for expected in ("edition: " + edition, "ffmpeg external: True", "templates: OK",
-                     "cutout: OK", "workshop skin: True", "child environment isolated: True"):
+                     "cutout: OK", "workshop skin: True", "workshop manager: True", "child environment isolated: True"):
         if expected not in report:
             raise RuntimeError(report)
     print(edition, "self-test OK", flush=True)
     out = ROOT.parent / ("作者版" if author else "公开版")
     out.mkdir(exist_ok=True)
+    if not installer:
+        shutil.copytree(dist / "data", out / "data", dirs_exist_ok=True)
+        shutil.copy2(ROOT / "LICENSE", out / "LICENSE")
+        shutil.copytree(ROOT / "licenses", out / "licenses", dirs_exist_ok=True)
+        shutil.copy2(exe, out / exe.name)
+        print(out / exe.name, flush=True)
+        return
     cmd = [find_iscc(), "/Qp", f"/DBinaryDir={dist}", f"/O{out}",
            f"/DMyAppVersion={APP_VERSION}", f"/DMyAppVersionTuple={version_tuple(APP_VERSION)}"]
     if author:
@@ -50,12 +61,15 @@ def package(stage, author):
 
 
 if __name__ == "__main__":
-    for author in (False,):
-        with tempfile.TemporaryDirectory(prefix="SteamNeko-build-") as folder:
-            stage = Path(folder)
-            subprocess.run([sys.executable, "-B", "-m", "PyInstaller", "--clean", "--noconfirm",
-                            "--workpath", str(stage / "work"), "--distpath", str(stage / "dist"),
-                            "steamneko.spec"] + (["--", "--author"] if author else []),
-                           cwd=ROOT, check=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
-                                                PYINSTALLER_CONFIG_DIR=str(stage / "config")))
-            package(stage, author)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--installer", action="store_true", help="Create an installer instead of portable files")
+    args = parser.parse_args()
+    author = False
+    with tempfile.TemporaryDirectory(prefix="SteamNeko-build-") as folder:
+        stage = Path(folder)
+        subprocess.run([sys.executable, "-B", "-m", "PyInstaller", "--clean", "--noconfirm",
+                        "--workpath", str(stage / "work"), "--distpath", str(stage / "dist"),
+                        "steamneko.spec"] + (["--", "--author"] if author else []),
+                       cwd=ROOT, check=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1",
+                                            PYINSTALLER_CONFIG_DIR=str(stage / "config")))
+        package(stage, author, args.installer)

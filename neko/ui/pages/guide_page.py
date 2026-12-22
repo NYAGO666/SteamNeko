@@ -762,7 +762,7 @@ class GuidePageMixin:
 
         self.guide_last_url = ""
         self.guide_upload_worker = GuideUploadWorker(
-            self.guide_browser.currentText(), title, description,
+            self.upload_browser.currentText(), title, description,
             upload_path, temp_path=temp_path)
         self.guide_upload_worker.log_sig.connect(self.guide_log_append)
         self.guide_upload_worker.progress_sig.connect(self._on_guide_upload_progress)

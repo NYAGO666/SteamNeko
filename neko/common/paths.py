@@ -81,6 +81,10 @@ def text_template_path():
 
 
 
+def workshop_manager_path():
+    return Path(__file__).resolve().parents[2] / "data/resource/extension/steamneko-manager/manager.js"
+
+
 def workshop_skin_path():
     """The Workshop skin ships with the executable and belongs to the client."""
     return Path(__file__).resolve().parents[2] / "data" / "resource" / "workshop-skin.js"

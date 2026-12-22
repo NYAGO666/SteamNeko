@@ -25,6 +25,7 @@ from neko.ui.widgets.checkbox import OutlinedCheckBox
 from neko.media.geometry import QUINT_MAX_BYTES
 from neko.services.workshop.constants import UPLOAD_EXTS
 from neko.services.workshop.uploaders import UploadWorker
+from neko.jobs.workshop_manager import WorkshopManagerJob
 
 
 class UploadPageMixin:
@@ -32,6 +33,26 @@ class UploadPageMixin:
 
     不负责：不实现指南动画与 selenium 流程
     """
+
+    def open_workshop_manager(self):
+        if getattr(self, "workshop_manager_job", None) is not None:
+            return
+        job = WorkshopManagerJob(self.upload_browser.currentText())
+        self.workshop_manager_job = job
+        self.btn_manage.setEnabled(False)
+        self.btn_manage.setText("请在浏览器登录并打开自己的 Steam 主页")
+        job.done_sig.connect(self._manager_result)
+        job.finished.connect(self._manager_closed)
+        job.start()
+
+    def _manager_result(self, error):
+        if error:
+            QMessageBox.warning(self, "Steam 作品管理", error)
+
+    def _manager_closed(self):
+        self.workshop_manager_job = None
+        self.btn_manage.setEnabled(True)
+        self.btn_manage.setText("管理 Steam 作品")
 
     def _build_upload_page(self):
         """模块五：上传页 —— 先选「上传艺术作品 / 上传创意工坊」，再进对应界面。"""
@@ -44,7 +65,7 @@ class UploadPageMixin:
         lay.addWidget(self.upload_substack)
 
         # ---- 第 1 页：上传类型选择 ----
-        choice = ChoiceMenu("选择要上传到的位置", "两种上传方式对应 Steam 上不同的展柜，请选择一种：")
+        choice = ChoiceMenu("上传与管理", "选择要使用的 Steam 展柜或管理已发布的作品")
         self.btn_upload_art = choice.add_choice(
             "上传艺术作品", "常见于 steam 主页大背景图，用于「艺术展柜」、「精选艺术展柜」",
             lambda: self.enter_upload_mode("art"))
@@ -54,6 +75,18 @@ class UploadPageMixin:
         self.btn_upload_guide = choice.add_choice(
             "上传指南", "常见于一些音乐专辑的美化，用于「收藏的指南展柜」、「我的指南展柜」",
             self.enter_guide_page)
+        self.btn_manage = choice.add_choice(
+            "管理 Steam 作品", "艺术作品、指南作品、创意工坊作品 · 预览与批量删除",
+            self.open_workshop_manager)
+        browser_row = QHBoxLayout()
+        browser_row.addStretch()
+        browser_row.addWidget(QLabel("浏览器"))
+        self.upload_browser = QComboBox()
+        self.upload_browser.addItems(["Edge", "Chrome"])
+        self.upload_browser.setMinimumWidth(110)
+        self.upload_browser.setToolTip("用于所有上传和作品管理任务，切换后对新任务生效")
+        browser_row.addWidget(self.upload_browser)
+        choice.column.insertLayout(1, browser_row)
         self.upload_substack.addWidget(choice)
 
         # ---- 第 2 页：上传工作区（两种模式共用控件，按 upload_kind 切换行为） ----
@@ -106,11 +139,6 @@ class UploadPageMixin:
         right_g = QGroupBox("上传设置")
         right_g.setFixedWidth(300)
         rv = QVBoxLayout(right_g)
-
-        rv.addWidget(QLabel("浏览器"))
-        self.upload_browser = QComboBox()
-        self.upload_browser.addItems(["Edge", "Chrome"])
-        rv.addWidget(self.upload_browser)
 
         self.upload_prefix_label = QLabel("标题前缀")
         rv.addWidget(self.upload_prefix_label)
@@ -243,18 +271,11 @@ class UploadPageMixin:
             "font-family:Consolas; font-size:9pt; }")
         rv.addWidget(self.guide_log, 1)       # 填掉上传按钮上方的空白，但比描述框矮
 
-        browser_row = QHBoxLayout()
-        browser_row.addWidget(QLabel("浏览器"))
-        self.guide_browser = QComboBox()
-        self.guide_browser.addItems(["Edge", "Chrome"])
-        browser_row.addWidget(self.guide_browser)
         self.guide_upload_alpha_cb = OutlinedCheckBox("上传透明背景")
         self.guide_upload_alpha_cb.setToolTip(
             "上传前把 GIF 末字节强制写成 0x21，让 Steam 识别为透明背景（不动原文件）")
         self.guide_upload_alpha_cb.stateChanged.connect(self.on_guide_upload_alpha_changed)
-        browser_row.addWidget(self.guide_upload_alpha_cb)
-        browser_row.addStretch()
-        rv.addLayout(browser_row)
+        rv.addWidget(self.guide_upload_alpha_cb)
 
         guide_btn_row = QHBoxLayout()
         self.btn_guide_upload = QPushButton("上传指南")

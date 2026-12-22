@@ -87,6 +87,8 @@ except Exception:
 
 # Carry the first-party skin with exe-only updates, independently of plugin files.
 datas.append((os.path.join(SPEC_DIR, "data", "resource", "workshop-skin.js"), "data/resource"))
+manager_dir = "data/resource/extension/steamneko-manager"
+datas.append((os.path.join(SPEC_DIR, manager_dir, "manager.js"), manager_dir))
 
 # selenium 的 CDP 客户端（websocket）等是运行期动态导入，静态分析抓不到
 hiddenimports = collect_submodules("selenium.webdriver")

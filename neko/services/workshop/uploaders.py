@@ -535,7 +535,7 @@ class UploadWorker(QThread):
         # 非标准安装位置（便携版 / 自定义目录）交给 PATH 兜底
         return shutil.which(exe) or None
 
-    def _new_driver(self, extension_dir=None):
+    def _new_driver(self, extension_dir=None, *, keep_prompts=False):
         """按原版：Edge/Chrome，page_load_strategy='eager' 加快加载。
         优先用本机缓存驱动（跳过联网检查，秒开）；没有缓存才让 Selenium Manager 匹配。
 
@@ -557,6 +557,8 @@ class UploadWorker(QThread):
                 f"请先安装 {name}，或者到设置里把上传用的浏览器换成 {other} 再试。")
         opt = Opt()
         opt.page_load_strategy = "eager"
+        if keep_prompts:
+            opt.unhandled_prompt_behavior = "ignore"
         # 只加最小必要参数：不能加 headless（要用户手动登录），不禁用 JS
         try:
             opt.add_argument("--disable-blink-features=AutomationControlled")

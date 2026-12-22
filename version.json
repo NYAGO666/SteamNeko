@@ -1,13 +1,13 @@
 {
-  "version": "2.0",
-  "date": "2026-12-20",
-  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v2.0/SteamNeko-2.0-setup.exe",
-  "sha256": "c765c428eae79a6f66453c50b6f1de4897f90653fa978f19c3c3eaad08f69093",
-  "size": 211271411,
+  "version": "2.1",
+  "date": "2026-12-22",
+  "download_url": "https://github.com/NYAGO666/SteamNeko/releases/download/v2.1/SteamNeko-2.1-setup.exe",
+  "sha256": "2892509532d8b2561d7d48495610cf6da44c3d09f051224ffc7c7167994050d1",
+  "size": 213554596,
   "kind": "inno",
   "changelog": [
-    "网站上线：steamneko.top",
-    "增加作图坊"
+    "更新了steam作品管理器",
+    "现在，可以通过【上传与管理】→【管理Steam作品】预览自己的艺术作品、创意工坊作品、指南作品，可批量预览和删除"
   ],
   "release_page": "https://github.com/NYAGO666/SteamNeko/releases"
 }

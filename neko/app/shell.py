@@ -298,7 +298,7 @@ class ShellMixin:
         self.btn_gif_tab = QPushButton("压缩/转换 GIF")
         self.btn_quint_tab = QPushButton("切割五等分")
         self.btn_fetch_tab = QPushButton("获取steam背景")
-        self.btn_upload_tab = QPushButton("上传")
+        self.btn_upload_tab = QPushButton("上传与管理")
         for b in (self.btn_studio_tab, self.btn_crop_tab, self.btn_gif_tab, self.btn_quint_tab,
                   self.btn_fetch_tab, self.btn_upload_tab):
             b.setCheckable(True)
@@ -448,6 +448,12 @@ class ShellMixin:
         self._sync_studio_preview()
 
     def closeEvent(self, event):
+        manager = getattr(self, "workshop_manager_job", None)
+        if manager is not None and manager.isRunning():
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.information(self, "Steam 作品管理", "请先在浏览器结束作品管理，再退出 SteamNeko。")
+            event.ignore()
+            return
         editors = list(self.editors.values())
         if any(editor.dirty or editor.job for editor in editors):
             from PySide6.QtWidgets import QMessageBox

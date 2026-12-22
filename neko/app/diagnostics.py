@@ -152,7 +152,7 @@ def run_selftest(with_selenium=True, with_net=False):
     _selftest_env(lines)
     if "--check-cutout" in sys.argv:
         from PIL import Image
-        from neko.common.paths import resource_path, workshop_skin_path
+        from neko.common.paths import resource_path, workshop_skin_path, workshop_manager_path
         from neko.media.image.cutout import subject_mask
         with Image.open(resource_path("data/resource/app.png")) as image:
             mask = subject_mask(image)
@@ -160,6 +160,7 @@ def run_selftest(with_selenium=True, with_net=False):
                 raise RuntimeError("Empty cutout")
         lines.append("cutout: OK")
         lines.append("workshop skin: " + str(workshop_skin_path().is_file()))
+        lines.append("workshop manager: " + str(workshop_manager_path().is_file()))
     if with_net:
         _selftest_net(lines)
     if with_selenium:
